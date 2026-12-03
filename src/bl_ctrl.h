@@ -30,11 +30,16 @@ float blCtrlLuxEma(void);
 bool blCtrlAutoEnabled(void);
 void blCtrlSetAutoEnabled(bool enabled);
 
+// Lux below this → LED off (default 1.0). Also the night-end of the lux→duty curve.
+float blCtrlLuxOff(void);
+
 // Night floor / day peak as percent of full PWM (defaults 20 / 80).
 // Clamped 1–100; night is forced ≤ day. Persisted in NVS clockui.
 uint8_t blCtrlNightPct(void);
 uint8_t blCtrlDayPct(void);
-bool blCtrlSetNightDayPct(uint8_t nightPct, uint8_t dayPct);
+
+// Persist lux-off + night/day %. luxOff clamped to a small positive range.
+bool blCtrlSetLevels(float luxOff, uint8_t nightPct, uint8_t dayPct);
 
 // True when backlight is requested on (PWM or full).
 bool blCtrlWantOn(void);
@@ -45,7 +50,7 @@ bool blCtrlIsDarkOff(void);
 // Tap wake: clear dark-off latch; 30s hold if still dark, else stay on via auto-BL.
 void blCtrlTouchWake(void);
 
-// True when auto on and lux EMA is strictly below the dark floor.
+// True when auto on and lux EMA is strictly below the LED-off floor.
 bool blCtrlLuxBelowDark(void);
 
 // After CPU light sleep: re-attach LEDC and restore last duty.

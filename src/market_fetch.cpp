@@ -157,6 +157,14 @@ static void jsonArenaDrop(void) {
 
 void marketFetchHoldJsonArena(void) { jsonArenaHold(); }
 
+bool marketFetchArenaScratch(uint8_t **ptr, size_t *cap) {
+  if (!ptr || !cap || !jsonArena || jsonArenaCap < 1024)
+    return false;
+  *ptr = jsonArena;
+  *cap = jsonArenaCap;
+  return true;
+}
+
 ArduinoJson::Allocator *jsonArenaAllocator(void) { return &gJsonArena; }
 
 void jsonArenaReset(void) { gJsonArena.reset(); }

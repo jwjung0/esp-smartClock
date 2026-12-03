@@ -103,8 +103,13 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
         <span class="slider"></span>
       </label>
     </div>
-    <p class="hint">On: brightness follows ambient light (Night % in the dark → Day % in normal room light; Day 100% = full PWM). Off: full brightness.</p>
-    <div class="mkt-add" style="grid-template-columns:1fr 1fr">
+    <p class="hint">On: brightness follows ambient light (LED off below lux threshold → Night % → Day % in room light; Day 100% = full PWM).</p>
+    <p class="hint">Off: full brightness.</p>
+    <div class="mkt-add" style="grid-template-columns:1fr 1fr 1fr">
+      <div>
+        <label for="bl_led_off">LED off</label>
+        <input type="number" id="bl_led_off" min="0.1" max="100" step="0.1" value="{{BL_LED_OFF}}">
+      </div>
       <div>
         <label for="bl_night">Night %</label>
         <input type="number" id="bl_night" min="1" max="100" step="1" value="{{BL_NIGHT}}">
@@ -282,7 +287,11 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
     document.getElementById('clock_box').addEventListener('click',()=>openSheet('clock_color','HH / MM color'));
     bg.addEventListener('click',closeSheet);
     syncColorUI('date_color');syncColorUI('clock_color');
-    const MKT=JSON.parse(document.getElementById('market_json').textContent);
+    let MKT={v:1,d:{KS:1,KQ:1,NQ:1,USD:1},c:[]};
+    try{
+      const raw=(document.getElementById('market_json').textContent||'').trim();
+      if(raw)MKT=Object.assign(MKT,JSON.parse(raw));
+    }catch(e){}
     if(typeof MKT.v==='undefined')MKT.v=1;
     function mktCollect(){
       MKT.v=document.getElementById('mkt_vis').checked?1:0;
@@ -358,14 +367,17 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
       m.style.display='block';m.style.color=ok?'#7d7':'#effa5c';m.textContent=t;
     }
     function blClamp(){
+      let o=parseFloat(document.getElementById('bl_led_off').value);
       let n=parseInt(document.getElementById('bl_night').value,10);
       let d=parseInt(document.getElementById('bl_day').value,10);
-      if(!Number.isFinite(n))n=20;if(!Number.isFinite(d))d=80;
+      if(!Number.isFinite(o))o=1.0;if(!Number.isFinite(n))n=20;if(!Number.isFinite(d))d=80;
+      o=Math.min(100,Math.max(0.1,o));
       n=Math.min(100,Math.max(1,n));d=Math.min(100,Math.max(1,d));
       if(n>d)n=d;
+      document.getElementById('bl_led_off').value=o.toFixed(1);
       document.getElementById('bl_night').value=String(n);
       document.getElementById('bl_day').value=String(d);
-      return{n:n,d:d};
+      return{o:o,n:n,d:d};
     }
     document.getElementById('bl_auto').addEventListener('change',()=>{
       const on=!!document.getElementById('bl_auto').checked;
@@ -377,12 +389,13 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
     });
     document.getElementById('bl_save').addEventListener('click',()=>{
       const v=blClamp();
-      fetch('/backlight',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'night='+v.n+'&day='+v.d})
+      fetch('/backlight',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'led_off='+encodeURIComponent(v.o.toFixed(1))+'&night='+v.n+'&day='+v.d})
         .then(r=>r.json()).then(j=>{
           if(j&&j.ok){
+            if(j.led_off!=null)document.getElementById('bl_led_off').value=Number(j.led_off).toFixed(1);
             if(j.night!=null)document.getElementById('bl_night').value=String(j.night);
             if(j.day!=null)document.getElementById('bl_day').value=String(j.day);
-            blMsg('Night '+document.getElementById('bl_night').value+'% · Day '+document.getElementById('bl_day').value+'%',true);
+            blMsg('LED off '+document.getElementById('bl_led_off').value+' · Night '+document.getElementById('bl_night').value+'% · Day '+document.getElementById('bl_day').value+'%',true);
           }else{blMsg('Save failed',false);}
         }).catch(()=>blMsg('Save failed',false));
     });

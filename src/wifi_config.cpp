@@ -3,6 +3,7 @@
 #if defined(FIRMWARE_MODE_APP)
 
 #include "bl_ctrl.h"
+#include "json_arena.h"
 #include "market_fetch.h"
 #include "moisture_readings_fetch.h"
 #include "power_policy.h"
@@ -15,10 +16,14 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <cstring>
+#include <cstdlib>
+#include <errno.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <sys/socket.h>
 
 static Preferences prefs;
 static WebServer server(80);
@@ -242,12 +247,57 @@ static void stopSoftAp() {
   Serial.println("WiFi SoftAP stopped");
 }
 
+// Expand WIFI_PORTAL_HTML into dst. Returns length, or 0 on overflow.
+static size_t expandPortalHtml(char *dst, size_t dstCap, const char *const *keys,
+                               const char *const *vals, size_t nTokens) {
+  if (!dst || dstCap < 2)
+    return 0;
+  const char *src = WIFI_PORTAL_HTML;
+  size_t out = 0;
+  while (*src) {
+    if (src[0] == '{' && src[1] == '{') {
+      const char *end = strstr(src + 2, "}}");
+      if (!end)
+        break;
+      const char *key = src + 2;
+      const size_t keyLen = static_cast<size_t>(end - key);
+      const char *val = "";
+      for (size_t i = 0; i < nTokens; ++i) {
+        if (keys[i] && strlen(keys[i]) == keyLen &&
+            strncmp(keys[i], key, keyLen) == 0) {
+          val = vals[i] ? vals[i] : "";
+          break;
+        }
+      }
+      const size_t vlen = strlen(val);
+      if (out + vlen >= dstCap)
+        return 0;
+      if (vlen) {
+        memcpy(dst + out, val, vlen);
+        out += vlen;
+      }
+      src = end + 2;
+      continue;
+    }
+    if (out + 1 >= dstCap)
+      return 0;
+    dst[out++] = *src++;
+  }
+  dst[out] = '\0';
+  return out;
+}
+
 static void handleRoot() {
+  // Never free the JSON arena for the portal page — drop+String+realloc
+  // fragments the TLS hole (largest fell to ~14KB → re-hold FAIL).
+  // Build into the held arena (or a one-shot malloc), then send with a fixed
+  // Content-Length via sendContent (send(const char*) copies into String).
   const bool sta = WiFi.status() == WL_CONNECTED;
-  const String ssidNow = sta ? WiFi.SSID() : (softApActive ? apSsid : "-");
-  const String ipNow =
+  const String ssidEsc =
+      htmlEscape(sta ? WiFi.SSID() : (softApActive ? apSsid : String("-")));
+  const String ipEsc = htmlEscape(
       sta ? WiFi.localIP().toString()
-          : (softApActive ? WiFi.softAPIP().toString() : "-");
+          : (softApActive ? WiFi.softAPIP().toString() : String("-")));
   const String dateHtml = colorToHtml(dateColor);
   const String clockHtml = colorToHtml(clockColor);
 
@@ -257,6 +307,7 @@ static void handleRoot() {
         F("{\"v\":1,\"d\":{\"KS\":1,\"KQ\":1,\"NQ\":1,\"USD\":1},\"c\":[]}");
 
   const bool blAutoOn = blCtrlAutoEnabled();
+  const float blLuxOff = blCtrlLuxOff();
   const uint8_t blNightPct = blCtrlNightPct();
   const uint8_t blDayPct = blCtrlDayPct();
   const bool wxPreferNaver = weatherConfigPreferNaver();
@@ -284,29 +335,116 @@ static void handleRoot() {
       appPart ? appPart->size : (flashUsed + ESP.getFreeSketchSpace());
   const float flashPct =
       flashTotal ? (100.0f * flashUsed / flashTotal) : 0.0f;
-  char flashLine[64];
-  snprintf(flashLine, sizeof(flashLine), "Flash: %4.1f%% (%u/%u KB)", flashPct,
+  char flashRaw[64];
+  snprintf(flashRaw, sizeof(flashRaw), "Flash: %4.1f%% (%u/%u KB)", flashPct,
            (unsigned)((flashUsed + 1023) / 1024),
            (unsigned)((flashTotal + 1023) / 1024));
+  const String flashEsc = htmlEscape(String(flashRaw));
 
-  String html = WIFI_PORTAL_HTML;
-  html.replace("{{MSG_BLOCK}}", msgBlock);
-  html.replace("{{SSID}}", htmlEscape(ssidNow));
-  html.replace("{{IP}}", htmlEscape(ipNow));
-  html.replace("{{MDNS_LINE}}", mdnsLine);
-  html.replace("{{DATE_COLOR}}", dateHtml);
-  html.replace("{{CLOCK_COLOR}}", clockHtml);
-  html.replace("{{BL_CHECKED}}", blAutoOn ? F(" checked") : F(""));
-  html.replace("{{BL_NIGHT}}", String((unsigned)blNightPct));
-  html.replace("{{BL_DAY}}", String((unsigned)blDayPct));
-  html.replace("{{WX_NAVER_CHECKED}}", wxPreferNaver ? F(" checked") : F(""));
-  html.replace("{{WX_OW_CHECKED}}", wxPreferNaver ? F("") : F(" checked"));
-  html.replace("{{MOIST_WARN}}", String((unsigned)moistWarnPct));
-  html.replace("{{MOIST_CRIT}}", String((unsigned)moistCritPct));
-  html.replace("{{FLASH_LINE}}", htmlEscape(String(flashLine)));
-  html.replace("{{MARKET_JSON}}", marketJson);
+  char blLuxOffBuf[16];
+  snprintf(blLuxOffBuf, sizeof(blLuxOffBuf), "%.1f", blLuxOff);
+  char blNightBuf[8];
+  snprintf(blNightBuf, sizeof(blNightBuf), "%u", (unsigned)blNightPct);
+  char blDayBuf[8];
+  snprintf(blDayBuf, sizeof(blDayBuf), "%u", (unsigned)blDayPct);
+  char moistWarnBuf[8];
+  snprintf(moistWarnBuf, sizeof(moistWarnBuf), "%u", (unsigned)moistWarnPct);
+  char moistCritBuf[8];
+  snprintf(moistCritBuf, sizeof(moistCritBuf), "%u", (unsigned)moistCritPct);
 
-  server.send(200, "text/html", html);
+  const char *keys[] = {
+      "MSG_BLOCK",         "SSID",     "IP",           "MDNS_LINE",
+      "DATE_COLOR",        "CLOCK_COLOR", "BL_CHECKED", "BL_LED_OFF",
+      "BL_NIGHT",          "BL_DAY",   "WX_NAVER_CHECKED", "WX_OW_CHECKED",
+      "MOIST_WARN",        "MOIST_CRIT", "FLASH_LINE",  "MARKET_JSON",
+  };
+  const char *vals[] = {
+      msgBlock.c_str(),
+      ssidEsc.c_str(),
+      ipEsc.c_str(),
+      mdnsLine.c_str(),
+      dateHtml.c_str(),
+      clockHtml.c_str(),
+      blAutoOn ? " checked" : "",
+      blLuxOffBuf,
+      blNightBuf,
+      blDayBuf,
+      wxPreferNaver ? " checked" : "",
+      wxPreferNaver ? "" : " checked",
+      moistWarnBuf,
+      moistCritBuf,
+      flashEsc.c_str(),
+      marketJson.c_str(),
+  };
+  static_assert(sizeof(keys) / sizeof(keys[0]) == sizeof(vals) / sizeof(vals[0]),
+                "portal token arrays");
+
+  const size_t need = sizeof(WIFI_PORTAL_HTML) + 512;
+  uint8_t *scratch = nullptr;
+  size_t scratchCap = 0;
+  uint8_t *owned = nullptr;
+  if (marketFetchArenaScratch(&scratch, &scratchCap) && scratchCap >= need) {
+    // reuse TLS hole in place
+  } else {
+    owned = static_cast<uint8_t *>(malloc(need));
+    if (!owned) {
+      server.send(503, "text/plain", "portal OOM");
+      return;
+    }
+    scratch = owned;
+    scratchCap = need;
+  }
+
+  const size_t bodyLen = expandPortalHtml(
+      reinterpret_cast<char *>(scratch), scratchCap, keys, vals,
+      sizeof(keys) / sizeof(keys[0]));
+  if (!bodyLen) {
+    if (owned)
+      free(owned);
+    server.send(500, "text/plain", "portal expand failed");
+    return;
+  }
+
+  server.setContentLength(bodyLen);
+  server.send(200, "text/html", "");
+  // NetworkClient::write logs EAGAIN ("No more processes") whenever a chunk
+  // is bigger than the TCP window, then retries. Send ≤1 MSS ourselves and
+  // wait without that log.
+  const int fd = server.client().fd();
+  const uint8_t *p = scratch;
+  size_t left = bodyLen;
+  int waits = 0;
+  bool sendOk = fd >= 0;
+  while (sendOk && left) {
+    const size_t n = left > 1024 ? 1024 : left;
+    const int wr = ::send(fd, p, n, MSG_DONTWAIT);
+    if (wr > 0) {
+      p += wr;
+      left -= static_cast<size_t>(wr);
+      waits = 0;
+      continue;
+    }
+    if (wr < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && waits < 40) {
+      ++waits;
+      fd_set wfds;
+      FD_ZERO(&wfds);
+      FD_SET(fd, &wfds);
+      struct timeval tv;
+      tv.tv_sec = 0;
+      tv.tv_usec = 50000;
+      if (select(fd + 1, nullptr, &wfds, nullptr, &tv) < 0)
+        sendOk = false;
+      continue;
+    }
+    sendOk = false;
+  }
+  if (!sendOk)
+    Serial.println("portal page send incomplete");
+
+  if (owned)
+    free(owned);
+  else
+    jsonArenaReset(); // clear HTML scratch; keep the contiguous block
 }
 
 static String scanCache = "[]";
@@ -421,6 +559,7 @@ static void handleColors() {
 
 static void handleBacklight() {
   const String autoArg = server.arg("auto");
+  const String ledOffArg = server.arg("led_off");
   const String nightArg = server.arg("night");
   const String dayArg = server.arg("day");
 
@@ -432,22 +571,25 @@ static void handleBacklight() {
     return;
   }
 
-  if (!nightArg.length() || !dayArg.length()) {
+  if (!ledOffArg.length() || !nightArg.length() || !dayArg.length()) {
     server.send(400, "application/json", "{\"ok\":false}");
     return;
   }
 
+  const float ledOff = ledOffArg.toFloat();
   const int night = nightArg.toInt();
   const int day = dayArg.toInt();
-  if (night < 1 || night > 100 || day < 1 || day > 100) {
+  if (!(ledOff > 0.0f) || night < 1 || night > 100 || day < 1 || day > 100) {
     server.send(400, "application/json", "{\"ok\":false}");
     return;
   }
 
-  (void)blCtrlSetNightDayPct((uint8_t)night, (uint8_t)day);
-  char buf[64];
-  snprintf(buf, sizeof(buf), "{\"ok\":true,\"night\":%u,\"day\":%u}",
-           (unsigned)blCtrlNightPct(), (unsigned)blCtrlDayPct());
+  (void)blCtrlSetLevels(ledOff, (uint8_t)night, (uint8_t)day);
+  char buf[96];
+  snprintf(buf, sizeof(buf),
+           "{\"ok\":true,\"led_off\":%.1f,\"night\":%u,\"day\":%u}",
+           (double)blCtrlLuxOff(), (unsigned)blCtrlNightPct(),
+           (unsigned)blCtrlDayPct());
   server.send(200, "application/json", buf);
 }
 

@@ -33,6 +33,9 @@ void marketFetchRequestHistoryAfter(void);
 // Grab the large contiguous hole left after boot HTTPS, before history JSON
 // splits it (that left largest≈16KB and mbedtls_ssl_setup returned -141).
 void marketFetchHoldJsonArena(void);
+// Borrow the held arena as a scratch buffer (portal HTML). Does not free it —
+// freeing then reallocating fragments the TLS hole. False if not held.
+bool marketFetchArenaScratch(uint8_t **ptr, size_t *cap);
 // True while a background fetch is queued or running.
 bool marketFetchBusy(void);
 // Apply finished background results on the LVGL/main loop.
