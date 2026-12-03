@@ -2,6 +2,8 @@
 
 #if defined(FIRMWARE_MODE_APP)
 
+#include "json_arena.h"
+
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
@@ -245,7 +247,8 @@ bool moistureReadingsFetchOnce(void) {
     return false;
   }
 
-  JsonDocument doc;
+  jsonArenaReset();
+  JsonDocument doc(jsonArenaAllocator());
   const DeserializationError err = deserializeJson(doc, http.getStream());
   http.end();
   yield();

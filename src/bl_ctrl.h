@@ -39,6 +39,15 @@ bool blCtrlSetNightDayPct(uint8_t nightPct, uint8_t dayPct);
 // True when backlight is requested on (PWM or full).
 bool blCtrlWantOn(void);
 
+// Latched dark-off (duty 0). Cleared only by touch wake, not by brighter ambient.
+bool blCtrlIsDarkOff(void);
+
+// Tap wake: clear dark-off latch; 30s hold if still dark, else stay on via auto-BL.
+void blCtrlTouchWake(void);
+
+// True when auto on and lux EMA is strictly below the dark floor.
+bool blCtrlLuxBelowDark(void);
+
 // After CPU light sleep: re-attach LEDC and restore last duty.
 void blCtrlReapplyAfterSleep(void);
 

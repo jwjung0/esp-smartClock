@@ -1,6 +1,6 @@
 #pragma once
-// Auto-generated from web/wifi_portal.html — do not edit by hand.
-// Run: python3 scripts/embed_wifi_portal.py  (also via PlatformIO pre)
+// Auto-generated from web/index.html — do not edit by hand.
+// Run: python3 scripts/embed_wifi_portal.py
 static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
 <!DOCTYPE html>
 <html>
@@ -80,16 +80,16 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
     <div id="colors">
       <label>Date</label>
       <div class="color-row">
-        <button type="button" class="color-box" id="date_box" data-target="date_color" style="background:{{DATE_COLOR}}"></button>
+        <button type="button" class="color-box" id="date_box" data-target="date_color"></button>
         <input type="hidden" id="date_color" value="{{DATE_COLOR}}">
-        <span class="preview" id="date_preview" style="color:{{DATE_COLOR}}">2026 10/26 Mon</span>
+        <span class="preview" id="date_preview">2026 10/26 Mon</span>
         <span class="color-hex" id="date_hex">{{DATE_COLOR}}</span>
       </div>
       <label>HH / MM</label>
       <div class="color-row">
-        <button type="button" class="color-box" id="clock_box" data-target="clock_color" style="background:{{CLOCK_COLOR}}"></button>
+        <button type="button" class="color-box" id="clock_box" data-target="clock_color"></button>
         <input type="hidden" id="clock_color" value="{{CLOCK_COLOR}}">
-        <span class="preview" id="clock_preview" style="color:{{CLOCK_COLOR}}">23:59</span>
+        <span class="preview" id="clock_preview">23:59</span>
         <span class="color-hex" id="clock_hex">{{CLOCK_COLOR}}</span>
       </div>
     </div>
@@ -103,7 +103,18 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
         <span class="slider"></span>
       </label>
     </div>
-    <p class="hint">On: brightness follows ambient light. Off: full brightness.</p>
+    <p class="hint">On: brightness follows ambient light (Night % in the dark → Day % in normal room light; Day 100% = full PWM). Off: full brightness.</p>
+    <div class="mkt-add" style="grid-template-columns:1fr 1fr">
+      <div>
+        <label for="bl_night">Night %</label>
+        <input type="number" id="bl_night" min="1" max="100" step="1" value="{{BL_NIGHT}}">
+      </div>
+      <div>
+        <label for="bl_day">Day %</label>
+        <input type="number" id="bl_day" min="1" max="100" step="1" value="{{BL_DAY}}">
+      </div>
+    </div>
+    <button type="button" id="bl_save">Save levels</button>
     <p class="msg" id="bl_msg" style="display:none"></p>
   </section>
 
@@ -119,6 +130,25 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
       <label><input type="radio" name="wx_src" id="wx_ow" value="openweather"{{WX_OW_CHECKED}}> OpenWeather</label>
     </div>
     <p class="msg" id="wx_msg" style="display:none"></p>
+  </section>
+
+  <section class="box">
+    <div class="box-head">
+      <h1>Soil Moisture</h1>
+    </div>
+    <p class="hint">Home banner when moisture is at or below Warn %. Critical % uses the darker banner color (must be ≤ Warn).</p>
+    <div class="mkt-add" style="grid-template-columns:1fr 1fr">
+      <div>
+        <label for="moist_warn">Warn below %</label>
+        <input type="number" id="moist_warn" min="1" max="100" step="1" value="{{MOIST_WARN}}">
+      </div>
+      <div>
+        <label for="moist_crit">Critical below %</label>
+        <input type="number" id="moist_crit" min="1" max="100" step="1" value="{{MOIST_CRIT}}">
+      </div>
+    </div>
+    <button type="button" id="moist_save">Save</button>
+    <p class="msg" id="moist_msg" style="display:none"></p>
   </section>
 
   <section class="box">
@@ -160,6 +190,7 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
     <div class="sheet-grid" id="sheet_grid"></div>
   </div>
 
+  <script type="application/json" id="market_json">{{MARKET_JSON}}</script>
   <script>
     function fillScan(list){
       const s=document.getElementById('ssid');s.innerHTML='';
@@ -251,7 +282,7 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
     document.getElementById('clock_box').addEventListener('click',()=>openSheet('clock_color','HH / MM color'));
     bg.addEventListener('click',closeSheet);
     syncColorUI('date_color');syncColorUI('clock_color');
-    const MKT={{MARKET_JSON}};
+    const MKT=JSON.parse(document.getElementById('market_json').textContent);
     if(typeof MKT.v==='undefined')MKT.v=1;
     function mktCollect(){
       MKT.v=document.getElementById('mkt_vis').checked?1:0;
@@ -326,12 +357,33 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
       const m=document.getElementById('bl_msg');
       m.style.display='block';m.style.color=ok?'#7d7':'#effa5c';m.textContent=t;
     }
+    function blClamp(){
+      let n=parseInt(document.getElementById('bl_night').value,10);
+      let d=parseInt(document.getElementById('bl_day').value,10);
+      if(!Number.isFinite(n))n=20;if(!Number.isFinite(d))d=80;
+      n=Math.min(100,Math.max(1,n));d=Math.min(100,Math.max(1,d));
+      if(n>d)n=d;
+      document.getElementById('bl_night').value=String(n);
+      document.getElementById('bl_day').value=String(d);
+      return{n:n,d:d};
+    }
     document.getElementById('bl_auto').addEventListener('change',()=>{
       const on=!!document.getElementById('bl_auto').checked;
       fetch('/backlight',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'auto='+(on?'1':'0')})
         .then(r=>r.json()).then(j=>{
           if(j&&j.ok){blMsg(on?'Auto brightness On':'Auto brightness Off',true);}
           else{blMsg('Save failed',false);}
+        }).catch(()=>blMsg('Save failed',false));
+    });
+    document.getElementById('bl_save').addEventListener('click',()=>{
+      const v=blClamp();
+      fetch('/backlight',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'night='+v.n+'&day='+v.d})
+        .then(r=>r.json()).then(j=>{
+          if(j&&j.ok){
+            if(j.night!=null)document.getElementById('bl_night').value=String(j.night);
+            if(j.day!=null)document.getElementById('bl_day').value=String(j.day);
+            blMsg('Night '+document.getElementById('bl_night').value+'% · Day '+document.getElementById('bl_day').value+'%',true);
+          }else{blMsg('Save failed',false);}
         }).catch(()=>blMsg('Save failed',false));
     });
     function wxMsg(t,ok){
@@ -350,6 +402,31 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
     });
     document.getElementById('wx_ow').addEventListener('change',()=>{
       if(document.getElementById('wx_ow').checked)wxPost('openweather');
+    });
+    function moistMsg(t,ok){
+      const m=document.getElementById('moist_msg');
+      m.style.display='block';m.style.color=ok?'#7d7':'#effa5c';m.textContent=t;
+    }
+    function moistClamp(){
+      let w=parseInt(document.getElementById('moist_warn').value,10);
+      let c=parseInt(document.getElementById('moist_crit').value,10);
+      if(!Number.isFinite(w))w=40;if(!Number.isFinite(c))c=20;
+      w=Math.min(100,Math.max(1,w));c=Math.min(100,Math.max(1,c));
+      if(c>w)c=w;
+      document.getElementById('moist_warn').value=String(w);
+      document.getElementById('moist_crit').value=String(c);
+      return{w:w,c:c};
+    }
+    document.getElementById('moist_save').addEventListener('click',()=>{
+      const v=moistClamp();
+      fetch('/moisture',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'warn='+v.w+'&crit='+v.c})
+        .then(r=>r.json()).then(j=>{
+          if(j&&j.ok){
+            if(j.warn!=null)document.getElementById('moist_warn').value=String(j.warn);
+            if(j.crit!=null)document.getElementById('moist_crit').value=String(j.crit);
+            moistMsg('Warn ≤'+document.getElementById('moist_warn').value+'% · Critical ≤'+document.getElementById('moist_crit').value+'%',true);
+          }else{moistMsg('Save failed',false);}
+        }).catch(()=>moistMsg('Save failed',false));
     });
   </script>
 </body>

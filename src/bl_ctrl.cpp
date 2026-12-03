@@ -15,10 +15,11 @@ static const int kBlPwmMax = (1 << kBlPwmBits) - 1; // 255
 // luxBright must be reachable indoors so Day 100% can hit full PWM.
 static const uint8_t kBlNightPctDefault = 20; // floor in dark
 static const uint8_t kBlDayPctDefault = 80;   // peak in bright room
-static const float kLuxDark = 20.0f;          // at/below → night duty
+static const float kLuxDark = 20.0f;          // at → night duty; below → off
 static const float kLuxBright = 450.0f;       // at/above → day duty (indoor)
 static const float kLuxEmaAlpha = 0.55f;
 static const float kLuxSnapRatio = 2.5f; // |lux/ema| beyond this → snap
+static const uint32_t kTouchWakeMs = 30000;   // tap keeps BL on while dark
 
 static const char *kPrefsUiNs = "clockui";
 static const char *kKeyBlAuto = "bl_auto";
@@ -36,11 +37,13 @@ static bool pwmReady = false;
 static bool wantOn = false;
 static bool autoEnabled = true;
 static bool prefsLoaded = false;
+static bool darkOff = false;
 static uint8_t nightPct = kBlNightPctDefault;
 static uint8_t dayPct = kBlDayPctDefault;
 static float luxEma = NAN;
 static float luxRaw = NAN;
 static int dutyCurrent = kBlPwmMax;
+static uint32_t touchWakeUntilMs = 0;
 
 static int pctToDuty(uint8_t pct) {
   if (pct < 1)
@@ -69,14 +72,51 @@ static void clampNightDay(uint8_t *nightInOut, uint8_t *dayInOut) {
     *dayInOut = d;
 }
 
+static void ensurePwm(void) {
+  if (pwmReady)
+    return;
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(PIN_TFT_BL, kBlPwmFreqHz, kBlPwmBits);
+#else
+  ledcSetup(kBlLedcChannel, kBlPwmFreqHz, kBlPwmBits);
+  ledcAttachPin(PIN_TFT_BL, kBlLedcChannel);
+#endif
+  pwmReady = true;
+}
+
+static void holdBlGpioLow(void) {
+  if (pwmReady) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    ledcDetach(PIN_TFT_BL);
+#else
+    ledcDetachPin(PIN_TFT_BL);
+#endif
+    pwmReady = false;
+  }
+  pinMode(PIN_TFT_BL, OUTPUT);
+  digitalWrite(PIN_TFT_BL, LOW);
+}
+
 static void writeDuty(int duty) {
   if (duty < 0)
     duty = 0;
   if (duty > kBlPwmMax)
     duty = kBlPwmMax;
   dutyCurrent = duty;
-  if (!pwmReady)
+  if (duty == 0) {
+    if (pwmReady) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+      ledcWrite(PIN_TFT_BL, 0);
+#else
+      ledcWrite(kBlLedcChannel, 0);
+#endif
+    } else {
+      pinMode(PIN_TFT_BL, OUTPUT);
+      digitalWrite(PIN_TFT_BL, LOW);
+    }
     return;
+  }
+  ensurePwm();
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWrite(PIN_TFT_BL, (uint32_t)duty);
 #else
@@ -97,12 +137,19 @@ static int luxToDuty(float lux) {
   return dutyMin + (int)lroundf(tc * (float)(dutyCap - dutyMin));
 }
 
+static bool touchWakeActive(void) {
+  return (int32_t)(millis() - touchWakeUntilMs) < 0;
+}
+
 static void applyBrightness(void) {
   if (!wantOn) {
+    darkOff = false;
     writeDuty(0);
     return;
   }
   if (!autoEnabled) {
+    darkOff = false;
+    touchWakeUntilMs = 0;
     writeDuty(kBlPwmMax);
     return;
   }
@@ -121,9 +168,24 @@ static void applyBrightness(void) {
       else
         luxEma = kLuxEmaAlpha * lux + (1.0f - kLuxEmaAlpha) * luxEma;
     }
-    writeDuty(luxToDuty(luxEma));
+    // Dark-off latches until touch. Ambient rising alone never clears it.
+    if (touchWakeActive()) {
+      darkOff = false;
+      writeDuty(luxToDuty(luxEma));
+      // Bright enough during wake → graduate to normal auto-on (stay lit).
+      if (luxEma >= kLuxDark)
+        touchWakeUntilMs = 0;
+    } else if (darkOff) {
+      writeDuty(0);
+    } else if (luxEma < kLuxDark) {
+      darkOff = true;
+      writeDuty(0);
+    } else {
+      writeDuty(luxToDuty(luxEma));
+    }
   } else {
     luxRaw = NAN;
+    darkOff = false;
     writeDuty(pctToDuty(dayPct)); // auto-on, no sensor → day peak, not full
   }
 }
@@ -131,15 +193,7 @@ static void applyBrightness(void) {
 void blCtrlBegin(void) {
   if (!prefsLoaded)
     blCtrlLoadPrefs();
-  if (pwmReady)
-    return;
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcAttach(PIN_TFT_BL, kBlPwmFreqHz, kBlPwmBits);
-#else
-  ledcSetup(kBlLedcChannel, kBlPwmFreqHz, kBlPwmBits);
-  ledcAttachPin(PIN_TFT_BL, kBlLedcChannel);
-#endif
-  pwmReady = true;
+  ensurePwm();
   writeDuty(0);
 }
 
@@ -230,14 +284,31 @@ bool blCtrlSetNightDayPct(uint8_t nightIn, uint8_t dayIn) {
 
 bool blCtrlWantOn(void) { return wantOn; }
 
+bool blCtrlIsDarkOff(void) { return darkOff; }
+
+bool blCtrlLuxBelowDark(void) {
+  return autoEnabled && !isnan(luxEma) && luxEma < kLuxDark;
+}
+
+void blCtrlTouchWake(void) {
+  if (!wantOn || !autoEnabled)
+    return;
+  touchWakeUntilMs = millis() + kTouchWakeMs;
+  applyBrightness();
+}
+
 void blCtrlReapplyAfterSleep(void) {
-  // Light sleep gates the LEDC peripheral — re-attach and restore duty.
-  pwmReady = false;
-  blCtrlBegin();
-  if (!wantOn) {
-    writeDuty(0);
+  // Light sleep gates LEDC. Stay-off: GPIO LOW, no re-attach (avoids HAL spam).
+  if (!wantOn || darkOff || dutyCurrent == 0) {
+    holdBlGpioLow();
+    dutyCurrent = 0;
     return;
   }
-  writeDuty(dutyCurrent > 0 ? dutyCurrent
-                            : (autoEnabled ? pctToDuty(dayPct) : kBlPwmMax));
- }
+  pwmReady = false;
+  ensurePwm();
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(PIN_TFT_BL, (uint32_t)dutyCurrent);
+#else
+  ledcWrite(kBlLedcChannel, (uint32_t)dutyCurrent);
+#endif
+}

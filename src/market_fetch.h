@@ -27,6 +27,12 @@ void marketFetchBegin(void);
 
 // Queue a background refetch. Never blocks the UI task.
 void marketFetchRequestRefresh(void);
+// After the next market worker pass (quotes/weather), also GET climate +
+// moisture history (ingest wake). Cleared once attempted.
+void marketFetchRequestHistoryAfter(void);
+// Grab the large contiguous hole left after boot HTTPS, before history JSON
+// splits it (that left largest≈16KB and mbedtls_ssl_setup returned -141).
+void marketFetchHoldJsonArena(void);
 // True while a background fetch is queued or running.
 bool marketFetchBusy(void);
 // Apply finished background results on the LVGL/main loop.

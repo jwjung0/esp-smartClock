@@ -9,8 +9,8 @@ ESP32 digital clock with on-device temperature and humidity. Firmware is built a
 | MCU (pick one at build)   | Wi‑Fi; see boards below         |
 | 2.4" LCD (240×320 ST7789) | Time and sensor display         |
 | BME280, or BMP280 + AHT20 | Climate (T / RH / P)            |
-| VEML7700                  | Ambient lux → LCD backlight PWM |
-| TTP223                    | Capacitive touch → home ↔ chart |
+| VEML7700                  | Ambient lux → BL PWM + dark-off |
+| TTP223                    | Touch → wake BL / cycle screens |
 
 Supported boards (pin maps in `include/board_pins_*.h`):
 
@@ -56,7 +56,9 @@ Six-pin modules also have **CSB** / **SDO** (sometimes silk **CSR** / **SDK**). 
 
 Share the climate I2C bus on both boards (VEML `0x10` does not collide with BMx/AHT).
 
-**Touch (TTP223)** — momentary, active-high OUT (leave AHL/TOG pads at factory default). Tap toggles LCD home ↔ climate chart.
+**Backlight dark-off (auto-BL on)** — when lux EMA is **strictly below** the dark floor (**20 lux**), BL goes to **duty 0** (GPIO low; panel stays powered). That state **latches**: brighter ambient alone does **not** turn BL back on. **Tap** the TTP223 to wake; if still dark, BL stays on **~30 s** then offs again; if lux EMA **≥ 20** during/after wake, normal auto-BL resumes and stays on until the next dark-off. Portal auto-BL **off** = full brightness (no dark-off).
+
+**Touch (TTP223)** — momentary, active-high OUT (leave AHL/TOG pads at factory default). Tap while dark-off **wakes BL only**; while lit, cycles home → climate chart → moisture chart (and refreshes the 30 s wake hold if still dark).
 
 | TTP223 | `s2mini` GPIO | `esp32dev` GPIO |
 | ------ | ------------- | --------------- |
@@ -101,13 +103,13 @@ Typical duty: portal **1 min** after boot, then Wi‑Fi off; brief wakes every *
 - App firmware is the default (LVGL clock UI); optional `checkup` mode for LED + LCD + serial smoke test
 - Board check: onboard LED blink, LCD color cycle, serial heartbeat
 - Clock UI on the 2.4" LCD (SquareLine / LVGL)
-- TTP223 touch toggles home ↔ climate chart (daily/monthly)
+- TTP223 touch: wake BL when dark-off; otherwise cycle home → climate → moisture chart
 - Wi‑Fi provisioning via local HTTP portal (SoftAP + STA)
 - NTP time sync in **KST (UTC+9)** → live `ui_time` / `ui_date`
-- Power policy: **1 min** config window after boot, then Wi‑Fi off; **daily** NTP resync; **every 30 min** climate data ingest (brief Wi‑Fi wake → POST → Naver weather + OpenWeather GET → Naver market GET → off). With radio off: CPU **40 MHz**, home loop idles until the next **1 Hz** colon/time tick (light sleep when BL is off or auto-BL is off; timed wait when auto-BL PWM must stay running). Radio on → CPU **240 MHz**. Indoor auto-BL uses portal night/day % (dim only, no night blank).
+- Power policy: **1 min** config window after boot, then Wi‑Fi off; **daily** NTP resync; **every 30 min** climate data ingest (brief Wi‑Fi wake → POST → Naver weather + OpenWeather GET → Naver market GET → off). With radio off: CPU **40 MHz**, home loop idles until the next **1 Hz** colon/time tick (light sleep when BL is off or auto-BL is off; timed wait when auto-BL PWM must stay running). Radio on → CPU **240 MHz**. Indoor auto-BL uses portal night/day %; lux EMA **< 20** blanks BL until touch (see dark-off above).
 - Climate ingest deploy targets: **local** (this Mac) vs **prod** (Ubuntu) via gitignored `include/ingest_config_*.h`
 - Live indoor T/RH from BME280 on `ui_temp*` / `ui_humid`
-- Ambient lux from VEML7700 → auto LCD backlight brightness (PWM; no ingest). Indoor log curve (~20–450 lux) maps to portal **Night %** / **Day %** (defaults 20 / 80; NVS `clockui` / `bl_night` / `bl_day`) so Day **100%** reaches full PWM in normal room light. Config portal **Backlight** switch turns auto on/off (off = full brightness; NVS `bl_auto`). **Weather** source stored in NVS `clockui` / `wx_src` (`naver` | `openweather`)
+- Ambient lux from VEML7700 → auto LCD backlight (PWM; no ingest). Indoor log curve (**≥ 20**–450 lux) maps to portal **Night %** / **Day %** (defaults 20 / 80; NVS `clockui` / `bl_night` / `bl_day`) so Day **100%** reaches full PWM in normal room light. Lux EMA **< 20** → BL off (latched until TTP223 tap; ~30 s hold if still dark). Config portal **Backlight** switch turns auto on/off (off = full brightness, no dark-off; NVS `bl_auto`). **Weather** source stored in NVS `clockui` / `wx_src` (`naver` | `openweather`)
 - Outdoor weather → `ui_current_temp`, `ui_current_humid`, image `ui_weather`: config portal **Weather** source (default **Naver**; optional **OpenWeather**). The other provider is used if the selected one fails. OpenWeather needs a free-tier 2.5 key (One Call 3.0/4.0 need a paid plan)
 - Market ticker → Label `ui_stock_index` (+ `ui_icon_stock`): one symbol at a time, rotates every **2 s**. Defaults **KS** / **KQ** / **Nasdaq** / **USD**, plus optional custom tickers from the config portal. **KS/KQ/USD** (+ custom) from **Naver Finance**; **Nasdaq** from **Yahoo** (`^IXIC`). Up = red, down = blue, flat = white
 

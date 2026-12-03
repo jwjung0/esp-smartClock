@@ -28,6 +28,13 @@ static float stageH = NAN;
 static float stageP = NAN;
 
 static uint8_t readChipId(uint8_t i2cAddr) {
+  // Presence check first — Arduino-ESP32 4.x logs Error 264 if we
+  // repeated-start / requestFrom a missing address (e.g. 0x76 when
+  // the module is strapped to 0x77).
+  Wire.beginTransmission(i2cAddr);
+  if (Wire.endTransmission() != 0) {
+    return 0;
+  }
   Wire.beginTransmission(i2cAddr);
   Wire.write(0xD0); // chip-id register (BMx280)
   if (Wire.endTransmission(false) != 0) {
@@ -172,6 +179,9 @@ bool bmeSensorBegin(void) {
     }
 
     const uint8_t id = readChipId(tryAddr);
+    if (id == 0) {
+      continue; // no ACK — skip Adafruit begin (noisy on Arduino 4.x)
+    }
     if (id == 0x58) {
       if (bmp.begin(tryAddr)) {
         addr = tryAddr;
@@ -184,7 +194,7 @@ bool bmeSensorBegin(void) {
       continue;
     }
 
-    if (bme.begin(tryAddr, &Wire)) {
+    if (id == 0x60 && bme.begin(tryAddr, &Wire)) {
       addr = tryAddr;
       isBme280 = true;
       ready = true;

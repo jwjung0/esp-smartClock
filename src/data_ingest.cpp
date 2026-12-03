@@ -3,15 +3,12 @@
 #if defined(FIRMWARE_MODE_APP)
 
 #include "bme_sensor.h"
-#include "climate_history_fetch.h"
 #include "market_fetch.h"
-#include "moisture_readings_fetch.h"
 #include "wifi_config.h"
 
 #include <HTTPClient.h>
 #include <WiFi.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
+#include <math.h>
 #include <time.h>
 
 #if defined(INGEST_ENV_LOCAL)
@@ -29,6 +26,7 @@ static uint32_t nextPostMs = 0;
 static volatile bool deferRadioOff = false;
 static volatile uint32_t deferRadioOffSinceMs = 0;
 static volatile bool postBusy = false;
+static volatile bool postPending = false;
 static bool ingestWaking = false;
 static bool postSensorOk = false;
 static float postTempC = 0;
@@ -105,7 +103,11 @@ void dataIngestBegin() {
 #endif
 }
 
-static void ingestNetTask(void * /*arg*/) {
+void dataIngestRunPendingOnWorker(void) {
+  if (!postPending)
+    return;
+  postPending = false;
+
   const bool sensorOk = postSensorOk;
   const float t = postTempC;
   const float h = postHumidity;
@@ -128,17 +130,11 @@ static void ingestNetTask(void * /*arg*/) {
       Serial.println("data ingest HTTP failed; retry soon");
   }
 
-  // Weather + quotes on the market task (not this one, not the UI).
-  marketFetchRequestRefresh();
-  // History GET while radio is still up (sync; before deferred radio-off).
-  (void)climateHistoryFetchOnce();
-  (void)moistureReadingsFetchOnce();
   if (postAllowRadioOff) {
     deferRadioOff = true;
     deferRadioOffSinceMs = millis();
   }
   postBusy = false;
-  vTaskDelete(nullptr);
 }
 
 void dataIngestLoop(bool allowRadioOff) {
@@ -180,15 +176,13 @@ void dataIngestLoop(bool allowRadioOff) {
   postAllowRadioOff = true;
   (void)p;
   postBusy = true;
-  // Hold the slot until the task schedules the real next time.
+  postPending = true;
+  // Hold the slot until the worker schedules the real next time.
   nextPostMs = millis() + INTERVAL_MS;
 
-  if (xTaskCreatePinnedToCore(ingestNetTask, "ingest", 10240, nullptr, 1,
-                              nullptr, 0) != pdPASS) {
-    postBusy = false;
-    scheduleNext(true);
-    Serial.println("data ingest: task create failed");
-  }
+  // No extra FreeRTOS task: create/delete fragmented DRAM so TLS (-141) failed.
+  marketFetchRequestHistoryAfter();
+  marketFetchRequestRefresh();
 }
 
 bool dataIngestTakeRadioOff(void) {
@@ -207,5 +201,6 @@ bool dataIngestTakeRadioOff(void) {
 void dataIngestBegin() {}
 void dataIngestLoop(bool /*allowRadioOff*/) {}
 bool dataIngestTakeRadioOff(void) { return false; }
+void dataIngestRunPendingOnWorker(void) {}
 
 #endif

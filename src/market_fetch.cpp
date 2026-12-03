@@ -2,6 +2,10 @@
 
 #if defined(FIRMWARE_MODE_APP)
 
+#include "climate_history_fetch.h"
+#include "data_ingest.h"
+#include "json_arena.h"
+#include "moisture_readings_fetch.h"
 #include "weather_fetch.h"
 
 #include <ArduinoJson.h>
@@ -10,6 +14,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <ctype.h>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <math.h>
@@ -55,8 +60,106 @@ static size_t pendingCount = 0;
 static volatile bool pendingReady = false;
 static volatile bool fetchBusy = false;
 static volatile bool fetchQueued = false;
+static volatile bool historyAfterFetch = false;
 static const uint32_t kHttpTimeoutMs = 5000;
 static TaskHandle_t marketTaskHandle = nullptr;
+
+// History JSON on the heap split the post-HTTPS hole down to ~16KB
+// (TLS reserve then failed). Keep that hole for HTTPS; parse JSON here.
+static const size_t kJsonArenaTry[] = {44 * 1024, 40 * 1024, 36 * 1024,
+                                       32 * 1024};
+static uint8_t *jsonArena = nullptr;
+static size_t jsonArenaCap = 0;
+
+class JsonArenaAllocator : public ArduinoJson::Allocator {
+ public:
+  void bind(uint8_t *base, size_t cap) {
+    base_ = base;
+    cap_ = cap;
+    reset();
+  }
+  void reset() {
+    used_ = 0;
+    last_ = nullptr;
+    lastSize_ = 0;
+  }
+  void *allocate(size_t size) override {
+    size = (size + 7u) & ~7u;
+    if (!base_ || used_ + size > cap_)
+      return nullptr;
+    void *p = base_ + used_;
+    used_ += size;
+    last_ = p;
+    lastSize_ = size;
+    return p;
+  }
+  void deallocate(void *ptr) override {
+    if (ptr && ptr == last_) {
+      used_ -= lastSize_;
+      last_ = nullptr;
+      lastSize_ = 0;
+    }
+  }
+  void *reallocate(void *ptr, size_t newSize) override {
+    newSize = (newSize + 7u) & ~7u;
+    if (ptr && ptr == last_) {
+      if (used_ - lastSize_ + newSize > cap_)
+        return nullptr;
+      used_ = used_ - lastSize_ + newSize;
+      lastSize_ = newSize;
+      return ptr;
+    }
+    void *fresh = allocate(newSize);
+    if (!fresh)
+      return nullptr;
+    if (ptr && lastSize_)
+      memcpy(fresh, ptr, lastSize_ < newSize ? lastSize_ : newSize);
+    return fresh;
+  }
+
+ private:
+  uint8_t *base_ = nullptr;
+  size_t cap_ = 0;
+  size_t used_ = 0;
+  size_t lastSize_ = 0;
+  void *last_ = nullptr;
+};
+
+static JsonArenaAllocator gJsonArena;
+
+static void jsonArenaHold(void) {
+  if (jsonArena)
+    return;
+  for (size_t n : kJsonArenaTry) {
+    jsonArena = static_cast<uint8_t *>(malloc(n));
+    if (!jsonArena)
+      continue;
+    jsonArenaCap = n;
+    gJsonArena.bind(jsonArena, jsonArenaCap);
+    Serial.printf("JSON arena held (%u) largest=%u\n", (unsigned)jsonArenaCap,
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    return;
+  }
+  Serial.printf("JSON arena FAIL largest=%u\n",
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+}
+
+static void jsonArenaDrop(void) {
+  if (!jsonArena)
+    return;
+  free(jsonArena);
+  jsonArena = nullptr;
+  jsonArenaCap = 0;
+  gJsonArena.bind(nullptr, 0);
+  Serial.printf("JSON arena dropped largest=%u\n",
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+}
+
+void marketFetchHoldJsonArena(void) { jsonArenaHold(); }
+
+ArduinoJson::Allocator *jsonArenaAllocator(void) { return &gJsonArena; }
+
+void jsonArenaReset(void) { gJsonArena.reset(); }
 
 static MarketQuote *storeDst = quotes;
 static size_t *storeCount = &quoteCount;
@@ -200,6 +303,11 @@ static bool httpGetJson(const char *url, JsonDocument &doc) {
     Serial.println("market fetch: not connected");
     return false;
   }
+
+  // TEMP: TLS OOM diagnosis — PSA -141 = INSUFFICIENT_MEMORY at ssl_setup.
+  Serial.printf("TLS heap free=%u largest=%u\n",
+                (unsigned)ESP.getFreeHeap(),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
 
   WiFiClientSecure client;
   client.setInsecure();
@@ -816,20 +924,45 @@ static size_t runFetchPass(void) {
   return got;
 }
 
+static void maybeFetchHistoryAfter(void) {
+  if (!historyAfterFetch)
+    return;
+  historyAfterFetch = false;
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("history after market: skipped (no STA)");
+    return;
+  }
+  (void)climateHistoryFetchOnce();
+  (void)moistureReadingsFetchOnce();
+}
+
 static void marketWorker(void * /*arg*/) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     fetchBusy = true;
     fetchQueued = false;
-    if (!marketVisible) {
-      fetchBusy = false;
-      Serial.println("market fetch: bg skip (hidden)");
-      continue;
-    }
     if (WiFi.status() != WL_CONNECTED) {
       // Keep queued so marketFetchService can kick us when STA returns.
+      // Keep historyAfterFetch / ingest pending for the retry pass.
       fetchQueued = true;
       Serial.println("market fetch: bg skip (no STA)");
+      fetchBusy = false;
+      continue;
+    }
+
+    // Free the arena so mbedtls can use that contiguous block, then take it
+    // back before history JSON (which allocates only inside the arena).
+    const bool rehold = jsonArena != nullptr;
+    if (rehold)
+      jsonArenaDrop();
+
+    dataIngestRunPendingOnWorker();
+
+    if (!marketVisible) {
+      Serial.println("market fetch: bg skip (hidden)");
+      if (rehold)
+        jsonArenaHold();
+      maybeFetchHistoryAfter();
       fetchBusy = false;
       continue;
     }
@@ -865,6 +998,10 @@ static void marketWorker(void * /*arg*/) {
     if (marketVisible && WiFi.status() == WL_CONNECTED)
       weatherFetchOnce();
 
+    if (rehold)
+      jsonArenaHold();
+    // History JSON stays inside the arena so it does not split the TLS hole.
+    maybeFetchHistoryAfter();
     fetchBusy = false;
   }
 }
@@ -879,7 +1016,7 @@ void marketFetchBegin(void) {
   clearStore();
   loadConfigFromNvs();
   if (!marketTaskHandle) {
-    // HTTPS + ArduinoJson need headroom; keep off the LVGL core.
+    // HTTPS + ArduinoJson + ingest POST; keep off the LVGL core.
     xTaskCreatePinnedToCore(marketWorker, "market", 12288, nullptr, 1,
                             &marketTaskHandle, 0);
   }
@@ -894,6 +1031,8 @@ void marketFetchRequestRefresh(void) {
   if (WiFi.status() == WL_CONNECTED)
     xTaskNotifyGive(marketTaskHandle);
 }
+
+void marketFetchRequestHistoryAfter(void) { historyAfterFetch = true; }
 
 bool marketFetchBusy(void) { return fetchQueued || fetchBusy; }
 
@@ -945,6 +1084,8 @@ bool marketFetchGetAt(size_t index, MarketQuote *out) {
 
 void marketFetchBegin(void) {}
 void marketFetchRequestRefresh(void) {}
+void marketFetchRequestHistoryAfter(void) {}
+void marketFetchHoldJsonArena(void) {}
 bool marketFetchBusy(void) { return false; }
 void marketFetchService(void) {}
 bool marketFetchHasData(void) { return false; }

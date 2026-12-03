@@ -61,6 +61,15 @@ SPI2_HOST = 1
 SPI3_HOST = 2
 */
 
+// Arduino-ESP32 3.x/4.x / IDF 5+: VSPI_HOST/HSPI_HOST aliases are often
+// missing from the headers TFT_eSPI sees. Map to SPI2/SPI3 hosts.
+#ifndef HSPI_HOST
+  #define HSPI_HOST SPI2_HOST
+#endif
+#ifndef VSPI_HOST
+  #define VSPI_HOST SPI3_HOST
+#endif
+
 // ESP32 specific SPI port selection
 #ifdef USE_HSPI_PORT
   #ifdef CONFIG_IDF_TARGET_ESP32

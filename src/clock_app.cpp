@@ -40,7 +40,8 @@ static const uint32_t kTouchDebounceMs = 50;
 
 // Partial LVGL buffer — keep size tied to width only so a taller panel
 // does not steal BSS from Wi‑Fi / TLS (Naver HTTPS market fetch).
-static const uint16_t kDrawBufPixels = kScreenW * 24; // same bytes as old 240x240/10
+// Arduino-ESP32 4.x needs ~0.5KB more DRAM than 2.x; 22 lines keeps link room.
+static const uint16_t kDrawBufPixels = kScreenW * 22;
 static lv_disp_draw_buf_t draw_buf;
 static lv_color_t buf[kDrawBufPixels];
 static TFT_eSPI tft = TFT_eSPI(kScreenW, kScreenH);
@@ -1659,7 +1660,7 @@ static void showHome() {
   lvglPump();
 }
 
-// TTP223 active-high: rising edge cycles home → climate → moisture → home.
+// TTP223 active-high: rising edge wakes BL if dark-off, else cycles screens.
 static void pollTouchNav(void) {
   const bool rawHigh = digitalRead(PIN_TOUCH_OUT) == HIGH;
   const uint32_t now = millis();
@@ -1677,6 +1678,15 @@ static void pollTouchNav(void) {
   touchStableHigh = rawHigh;
   if (wasHigh || !rawHigh)
     return; // only rising edge
+
+  // Dark-off: wake only (no screen change). Lit: navigate; refresh hold if dark.
+  if (blCtrlIsDarkOff()) {
+    blCtrlTouchWake();
+    return;
+  }
+  if (blCtrlLuxBelowDark())
+    blCtrlTouchWake();
+
   if (onHomeScreen)
     showChart();
   else if (onChartScreen)
@@ -1908,13 +1918,32 @@ void clockAppSetup() {
     }
   }
   // Boot history so chart is not empty until the first 30 min wake.
+  // Quotes unblock early; weather HTTPS still runs on the market worker.
+  // Fetching history while that TLS session is live (and SoftAP portal is
+  // pumping) often yields HTTP -7 on the larger moisture payload.
   if (wifiConfigIsConnected()) {
     showLoading("Fetching history...");
     setLoadingProgress(90, true);
     setLoadingCreepCeiling(98);
     loadingPump();
+    const uint32_t histWaitStart = millis();
+    const uint32_t kBootHistIdleWaitMs = 20000;
+    while (marketFetchBusy() &&
+           (millis() - histWaitStart) < kBootHistIdleWaitMs) {
+      marketFetchService();
+      loadingPump();
+    }
+    // Capture the post-HTTPS hole before these documents split it.
+    marketFetchHoldJsonArena();
     (void)climateHistoryFetchOnce();
-    (void)moistureReadingsFetchOnce();
+    loadingPump();
+    if (!moistureReadingsFetchOnce()) {
+      Serial.println("moisture readings: boot retry");
+      const uint32_t retryStart = millis();
+      while (millis() - retryStart < 400)
+        loadingPump();
+      (void)moistureReadingsFetchOnce();
+    }
   }
   dataIngestBegin();
 
@@ -1935,10 +1964,12 @@ void clockAppLoop() {
   pollTouchNav();
 
   const bool radioOn = wifiConfigIsRadioOn();
-  // 240 MHz only while Wi‑Fi is up; radio-off idle runs at 40 MHz.
-  powerSetRadioActive(radioOn);
+  // Keep 240 MHz while a wake/off command is in flight — otherwise the loop
+  // sees stale cachedRadioOn=false and drops to 40 MHz mid-STA join.
+  const bool radioBusy = !wifiConfigCmdIdle();
+  powerSetRadioActive(radioOn || radioBusy);
   powerSetUiBoost(false);
-  const bool needFastLvgl = bootConfigOpen || radioOn;
+  const bool needFastLvgl = bootConfigOpen || radioOn || radioBusy;
 
   // Keep UI alive first — WiFi/HTTP/I2C must not starve the clock.
   if (onHomeScreen) {
