@@ -79,7 +79,8 @@ Reference unit prices for one build (esp32dev setup).
 | Case            | Enclosure                |      3,500 |
 | Power           | TP4056 + DC-DC 5V        |        900 |
 | Touch           | TTP223                   |        400 |
-| **Total**       |                          | **21,600** |
+| LiPo Battery    | 3.7V 803040 10000mA      |       4300 |
+| **Total**       |                          | **25,900** |
 
 ### Power (measured @ USB 5 V)
 
@@ -87,6 +88,7 @@ Reference unit prices for one build (esp32dev setup).
 | ----------------------------- | --------: |
 | Daylight BL, Wi‑Fi on         |   ~220 mA |
 | Daylight BL, Wi‑Fi off        |    ~70 mA |
+| BL off, Wi-Fi off             |   < 40 mA |
 | Normal run (radio mostly off) | ~70–75 mA |
 
 Typical duty: portal **1 min** after boot, then Wi‑Fi off; brief wakes every **30 min** (+ daily NTP) — average stays near the Wi‑Fi-off figure.
