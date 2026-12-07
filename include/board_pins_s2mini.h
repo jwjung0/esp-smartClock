@@ -30,3 +30,7 @@
 
 // TTP223 capacitive touch — OUT active-high (AHL jumper open).
 #define PIN_TOUCH_OUT 18  // D3
+
+// LiPo sense — ADC1. D6 is free (panel SPI has no MISO). A0 is TFT RST.
+// Midpoint of two 10k from the DC-DC booster input (cell) to GND.
+#define PIN_BAT_ADC 9  // D6

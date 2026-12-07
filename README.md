@@ -66,6 +66,14 @@ Share the climate I2C bus on both boards (VEML `0x10` does not collide with BMx/
 | GND    | GND           | GND             |
 | OUT    | 18 (D3)       | 4               |
 
+**Battery (ADC1)** — two equal **10 kΩ** resistors in series from the DC-DC booster **input** (LiPo +) to GND; wire the midpoint to the ADC pin. `Vcell = 2 × Vadc` (4.2 V → 2.1 V at the pin). Use an ADC1 pin so Wi‑Fi does not disturb readings.
+
+| Divider tap | `s2mini` GPIO | `esp32dev` GPIO     |
+| ----------- | ------------- | ------------------- |
+| Midpoint    | 9 (D6)        | 34 (input-only ADC) |
+
+Percent is linear **3.30 V = 0** → **4.20 V = 100** (`src/battery.cpp`), sampled every 5 s. The home corner shows an iOS-style gauge (number inside, no `%`, red at ≤ 20); while Wi‑Fi is connected the Wi‑Fi icon takes that spot. On USB charge the cell sits near 4.2 V, so the gauge reads ~100.
+
 ### BOM (KRW)
 
 Reference unit prices for one build (esp32dev setup).
