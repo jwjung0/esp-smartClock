@@ -48,8 +48,6 @@ int batteryPercent() {
 
   const int cellMv = readCellMv();
   const int pct = mvToPercent(cellMv);
-  if (!haveSample || pct != cachedPct)
-    Serial.printf("Battery %d  cell=%d mV\n", pct, cellMv);
   cachedPct = pct;
   haveSample = true;
   nextSampleMs = now + kSampleMs;

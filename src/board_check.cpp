@@ -82,7 +82,7 @@ static bool wifiConnectFromNvs(uint32_t timeoutMs) {
   Preferences prefs;
   if (!prefs.begin("wifi", true)) {
     Serial.println(
-        "OpenWeather: NVS wifi ns missing — flash app + provision first");
+        "Weather: NVS wifi ns missing — flash app + provision first");
     return false;
   }
   const String ssid = prefs.getString("ssid", "");
@@ -90,11 +90,11 @@ static bool wifiConnectFromNvs(uint32_t timeoutMs) {
   prefs.end();
 
   if (ssid.isEmpty()) {
-    Serial.println("OpenWeather: no saved SSID — run app portal once");
+    Serial.println("Weather: no saved SSID — run app portal once");
     return false;
   }
 
-  Serial.printf("OpenWeather: WiFi STA → %s …\n", ssid.c_str());
+  Serial.printf("Weather: WiFi STA → %s …\n", ssid.c_str());
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid.c_str(), pass.c_str());
   const uint32_t t0 = millis();
@@ -104,10 +104,10 @@ static bool wifiConnectFromNvs(uint32_t timeoutMs) {
   }
   Serial.println();
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("OpenWeather: WiFi join FAIL");
+    Serial.println("Weather: WiFi join FAIL");
     return false;
   }
-  Serial.printf("OpenWeather: WiFi OK  IP=%s\n",
+  Serial.printf("Weather: WiFi OK  IP=%s\n",
                 WiFi.localIP().toString().c_str());
   return true;
 }
@@ -120,7 +120,7 @@ static void lcdShowWeather(bool ok, float tC, float rh, const char *main) {
   tft.setTextSize(2);
   tft.setCursor(8, 40);
   if (!ok) {
-    tft.print("OW FAIL");
+    tft.print("WX FAIL");
     tft.setCursor(8, 80);
     tft.print("see Serial");
     return;
@@ -138,9 +138,9 @@ static void lcdShowWeather(bool ok, float tC, float rh, const char *main) {
   tft.drawRect(0, 0, kScreenW, kScreenH, ST77XX_CYAN);
 }
 
-static void openWeatherCheckOnce() {
+static void weatherCheckOnce() {
   Serial.println();
-  Serial.println("Weather probe (Naver KMA + OpenWeather)…");
+  Serial.println("Weather probe (Naver KMA)…");
   weatherFetchBegin();
   if (!wifiConnectFromNvs(20000)) {
     lcdShowWeather(false, 0, 0, nullptr);
@@ -248,7 +248,7 @@ void boardCheckSetup() {
   Serial.printf("BL auto from lux  duty=%d/255\n", blCtrlDuty());
 
   // After LCD is up so pass/fail can paint on glass.
-  openWeatherCheckOnce();
+  weatherCheckOnce();
   // Hold weather screen briefly before color cycle resumes.
   delay(4000);
   Serial.println();

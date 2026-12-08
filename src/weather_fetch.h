@@ -9,32 +9,29 @@ extern "C" {
 
 void weatherFetchBegin(void);
 
-// HTTPS fetch Naver KMA + OpenWeather. Requires STA already connected.
-// Returns true if at least one source updated the preferred cache.
+// HTTPS fetch Naver KMA. Requires STA already connected.
 bool weatherFetchOnce(void);
 
 bool weatherFetchHasData(void);
-bool weatherFetchTakeUpdated(void); // true once per successful preferred update
+bool weatherFetchTakeUpdated(void); // true once per successful update
 
-// Preferred outdoor snapshot (user source first, other as fallback).
 bool weatherFetchGet(float *tempC, float *humidityPct, char *mainOut,
                      size_t mainOutLen);
 
-// Condition id: OpenWeather weather[0].id, or Naver wetrCd when source is Naver.
+// Condition id: Naver wetrCd.
 bool weatherFetchGetId(int *idOut);
 
-// true when active outdoor snapshot is from Naver (id is wetrCd).
+// true when outdoor snapshot is valid (always Naver).
 bool weatherFetchIsNaver(void);
 
-// Config portal / NVS: weather source preference (default Naver).
 bool weatherConfigPreferNaver(void);
-const char *weatherConfigSourceId(void); // "naver" or "openweather"
-bool weatherConfigSetSource(const char *src); // "naver" | "openweather"
+const char *weatherConfigSourceId(void); // always "naver"
+bool weatherConfigSetSource(const char *src); // accepts "naver" only
 
-// UTC unix sunrise/sunset from preferred source (last successful fetch).
+// UTC unix sunrise/sunset from last successful fetch.
 bool weatherFetchGetSunTimes(time_t *sunrise, time_t *sunset);
 
-// Daily forecast high/low °C from preferred source (when available).
+// Daily forecast high/low °C (when available).
 bool weatherFetchGetHiLo(float *hiC, float *loC);
 
 #if defined(__cplusplus)

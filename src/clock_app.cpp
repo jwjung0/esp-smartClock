@@ -1138,14 +1138,12 @@ static bool isLocalNight() {
   return t.tm_hour < 6 || t.tm_hour >= 20;
 }
 
-// Preferred weather main/id → SquareLine assets on ui_weather.
-// Naver: id is wetrCd (5/6 구름많음 → sun|moon+clouds; 7 흐림 → clouds).
-// OpenWeather: Clouds 801–802 → sun|moon+clouds; 803–804 → clouds.
+// Naver weather main/wetrCd → SquareLine assets on ui_weather.
+// wetrCd 5/6 구름많음 → sun|moon+clouds; 7 흐림 → clouds.
 static void setWeatherIcon(const char *main) {
   if (!ui_weather)
     return;
   const bool night = isLocalNight();
-  const bool fromNaver = weatherFetchIsNaver();
   int weatherId = 0;
   weatherFetchGetId(&weatherId);
 
@@ -1156,9 +1154,7 @@ static void setWeatherIcon(const char *main) {
                   : &ui_img_weather_clear_png;
     else if (strcmp(main, "Clouds") == 0) {
       const bool partly =
-          fromNaver ? (weatherId == 2 || weatherId == 3 || weatherId == 5 ||
-                       weatherId == 6)
-                    : (weatherId == 801 || weatherId == 802);
+          weatherId == 2 || weatherId == 3 || weatherId == 5 || weatherId == 6;
       if (partly)
         src = night ? &ui_img_icon_cloudy_night_png
                     : &ui_img_icon_cloudy_sun_png;

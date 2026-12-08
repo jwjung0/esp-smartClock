@@ -6,7 +6,6 @@
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
-#include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <math.h>
@@ -29,16 +28,9 @@ struct WeatherSnap {
   float tempLoC;
 };
 
-static const char *kPrefsUiNs = "clockui";
-static const char *kKeyWxSrc = "wx_src"; // "naver" | "openweather"
-
-static WeatherSnap owSnap;
 static WeatherSnap naverSnap;
 static bool hasData = false;
 static volatile bool updatedFlag = false;
-static bool preferredIsNaver = false;
-static bool preferNaver = true; // user preference; default Naver
-static bool prefsLoaded = false;
 static float cachedTempC = NAN;
 static float cachedHumidityPct = NAN;
 static char cachedMain[16] = "";
@@ -49,25 +41,6 @@ static time_t cachedSunset = 0;
 static bool hasHiLo = false;
 static float cachedTempHiC = NAN;
 static float cachedTempLoC = NAN;
-
-static void loadSourcePrefs(void) {
-  Preferences prefs;
-  preferNaver = true;
-  if (prefs.begin(kPrefsUiNs, true)) {
-    String src = prefs.getString(kKeyWxSrc, "naver");
-    prefs.end();
-    if (src.equalsIgnoreCase("openweather") || src.equalsIgnoreCase("ow"))
-      preferNaver = false;
-    else
-      preferNaver = true;
-  }
-  prefsLoaded = true;
-}
-
-static void ensureSourcePrefs(void) {
-  if (!prefsLoaded)
-    loadSourcePrefs();
-}
 
 static void clearSnap(WeatherSnap *s) {
   if (!s)
@@ -105,32 +78,9 @@ static void setSnapHiLo(WeatherSnap *s, float hi, float lo) {
   s->hasHiLo = true;
 }
 
-static void publishPreferred(void) {
-  ensureSourcePrefs();
-  const WeatherSnap *src = nullptr;
-  bool fromNaver = false;
-
-  if (preferNaver) {
-    if (naverSnap.valid) {
-      src = &naverSnap;
-      fromNaver = true;
-    } else if (owSnap.valid) {
-      src = &owSnap;
-      fromNaver = false;
-    }
-  } else {
-    if (owSnap.valid) {
-      src = &owSnap;
-      fromNaver = false;
-    } else if (naverSnap.valid) {
-      src = &naverSnap;
-      fromNaver = true;
-    }
-  }
-
-  if (!src) {
+static void publishSnap(void) {
+  if (!naverSnap.valid) {
     hasData = false;
-    preferredIsNaver = false;
     cachedTempC = NAN;
     cachedHumidityPct = NAN;
     cachedMain[0] = '\0';
@@ -144,22 +94,21 @@ static void publishPreferred(void) {
     return;
   }
 
-  preferredIsNaver = fromNaver;
   hasData = true;
-  cachedTempC = src->tempC;
-  cachedHumidityPct = src->humidityPct;
-  strncpy(cachedMain, src->main, sizeof(cachedMain) - 1);
+  cachedTempC = naverSnap.tempC;
+  cachedHumidityPct = naverSnap.humidityPct;
+  strncpy(cachedMain, naverSnap.main, sizeof(cachedMain) - 1);
   cachedMain[sizeof(cachedMain) - 1] = '\0';
-  cachedId = src->id;
-  hasSunTimes = src->hasSun;
-  cachedSunrise = src->sunrise;
-  cachedSunset = src->sunset;
-  hasHiLo = src->hasHiLo;
-  cachedTempHiC = src->tempHiC;
-  cachedTempLoC = src->tempLoC;
+  cachedId = naverSnap.id;
+  hasSunTimes = naverSnap.hasSun;
+  cachedSunrise = naverSnap.sunrise;
+  cachedSunset = naverSnap.sunset;
+  hasHiLo = naverSnap.hasHiLo;
+  cachedTempHiC = naverSnap.tempHiC;
+  cachedTempLoC = naverSnap.tempLoC;
 }
 
-// Map Naver wetrCd / wetrTxt → OpenWeather-style main + keep numeric wetrCd as id.
+// Map Naver wetrCd / wetrTxt → condition main + keep numeric wetrCd as id.
 static void classifyNaver(const char *wetrCd, const char *wetrTxt, char *mainOut,
                           size_t mainLen, int *idOut) {
   const int cd = wetrCd && wetrCd[0] ? atoi(wetrCd) : 0;
@@ -268,112 +217,6 @@ static bool naverLocalToUnix(const char *ymd, const char *hhmmss, time_t *out) {
   return true;
 }
 
-static bool fetchOpenWeather(void) {
-  if (!OPENWEATHER_API_KEY || !OPENWEATHER_API_KEY[0] ||
-      strcmp(OPENWEATHER_API_KEY, "YOUR_OPENWEATHER_API_KEY") == 0 ||
-      strcmp(OPENWEATHER_API_KEY, "tbd") == 0) {
-    Serial.println(
-        "weather fetch: set OPENWEATHER_API_KEY in weather_config.h");
-    return false;
-  }
-
-  char url[256];
-  snprintf(url, sizeof(url),
-           "https://api.openweathermap.org/data/2.5/weather"
-           "?lat=%.5f&lon=%.5f&units=metric&lang=en&appid=%s",
-           (double)OPENWEATHER_LAT, (double)OPENWEATHER_LON,
-           OPENWEATHER_API_KEY);
-
-  WiFiClientSecure client;
-  client.setInsecure();
-
-  HTTPClient http;
-  http.setTimeout(8000);
-  if (!http.begin(client, url)) {
-    Serial.println("weather fetch OW: http.begin failed");
-    return false;
-  }
-
-  yield();
-  const int code = http.GET();
-  if (code != HTTP_CODE_OK) {
-    String body = http.getString();
-    http.end();
-    Serial.printf("weather fetch OW: HTTP %d\n", code);
-    if (body.length()) {
-      body.replace('\n', ' ');
-      if (body.length() > 160)
-        body = body.substring(0, 160);
-      Serial.printf("weather fetch OW: %s\n", body.c_str());
-    }
-    return false;
-  }
-
-  JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, http.getStream());
-  http.end();
-  yield();
-
-  if (err) {
-    Serial.printf("weather fetch OW: JSON %s\n", err.c_str());
-    return false;
-  }
-
-  JsonObject mainObj = doc["main"].as<JsonObject>();
-  if (mainObj.isNull() ||
-      (!mainObj["temp"].is<float>() && !mainObj["temp"].is<int>())) {
-    Serial.println("weather fetch OW: missing main.temp");
-    return false;
-  }
-
-  WeatherSnap snap;
-  clearSnap(&snap);
-  snap.tempC = mainObj["temp"].as<float>();
-  snap.humidityPct = mainObj["humidity"] | NAN;
-  const char *mainStr = doc["weather"][0]["main"] | "";
-  strncpy(snap.main, mainStr, sizeof(snap.main) - 1);
-  snap.main[sizeof(snap.main) - 1] = '\0';
-  snap.id = doc["weather"][0]["id"] | 0;
-
-  JsonObject sysObj = doc["sys"].as<JsonObject>();
-  if (!sysObj.isNull() &&
-      (sysObj["sunrise"].is<long>() || sysObj["sunrise"].is<unsigned long>() ||
-       sysObj["sunrise"].is<int>()) &&
-      (sysObj["sunset"].is<long>() || sysObj["sunset"].is<unsigned long>() ||
-       sysObj["sunset"].is<int>())) {
-    const time_t sunrise = (time_t)sysObj["sunrise"].as<unsigned long>();
-    const time_t sunset = (time_t)sysObj["sunset"].as<unsigned long>();
-    if (sunrise > 0 && sunset > sunrise) {
-      snap.sunrise = sunrise;
-      snap.sunset = sunset;
-      snap.hasSun = true;
-    }
-  }
-
-  const bool hasMin =
-      mainObj["temp_min"].is<float>() || mainObj["temp_min"].is<int>() ||
-      mainObj["temp_min"].is<double>();
-  const bool hasMax =
-      mainObj["temp_max"].is<float>() || mainObj["temp_max"].is<int>() ||
-      mainObj["temp_max"].is<double>();
-  if (hasMin && hasMax)
-    setSnapHiLo(&snap, mainObj["temp_max"].as<float>(),
-                mainObj["temp_min"].as<float>());
-
-  snap.valid = true;
-  owSnap = snap;
-  if (snap.hasHiLo) {
-    Serial.printf(
-        "weather fetch OW ok  T=%.1f RH=%.0f main=%s id=%d hi=%.1f lo=%.1f\n",
-        snap.tempC, snap.humidityPct, snap.main, snap.id, snap.tempHiC,
-        snap.tempLoC);
-  } else {
-    Serial.printf("weather fetch OW ok  T=%.1f RH=%.0f main=%s id=%d\n",
-                  snap.tempC, snap.humidityPct, snap.main, snap.id);
-  }
-  return true;
-}
-
 static bool fetchNaver(void) {
   if (!NAVER_WEATHER_REGION_CODE || !NAVER_WEATHER_REGION_CODE[0]) {
     Serial.println("weather fetch Naver: missing region code");
@@ -394,8 +237,7 @@ static bool fetchNaver(void) {
   HTTPClient http;
   http.setTimeout(8000);
   http.setReuse(false);
-  http.setUserAgent(
-      "Mozilla/5.0 (ESP32) esp-smartClock/1.0");
+  http.setUserAgent("Mozilla/5.0 (ESP32) esp-smartClock/1.0");
   if (!http.begin(client, url)) {
     Serial.println("weather fetch Naver: http.begin failed");
     return false;
@@ -514,11 +356,9 @@ static bool fetchNaver(void) {
 }
 
 void weatherFetchBegin(void) {
-  clearSnap(&owSnap);
   clearSnap(&naverSnap);
   hasData = false;
   updatedFlag = false;
-  preferredIsNaver = false;
   cachedTempC = NAN;
   cachedHumidityPct = NAN;
   cachedMain[0] = '\0';
@@ -529,14 +369,10 @@ void weatherFetchBegin(void) {
   hasHiLo = false;
   cachedTempHiC = NAN;
   cachedTempLoC = NAN;
-  loadSourcePrefs();
 #if defined(FIRMWARE_MODE_CHECKUP)
-  Serial.printf("weather fetch: Naver + OpenWeather (checkup), prefer=%s\n",
-                preferNaver ? "naver" : "openweather");
+  Serial.println("weather fetch: Naver (checkup)");
 #else
-  Serial.printf(
-      "weather fetch: Naver + OpenWeather (ingest wake), prefer=%s\n",
-      preferNaver ? "naver" : "openweather");
+  Serial.println("weather fetch: Naver (ingest wake)");
 #endif
 }
 
@@ -572,17 +408,11 @@ bool weatherFetchGetId(int *idOut) {
   return true;
 }
 
-bool weatherFetchIsNaver(void) { return hasData && preferredIsNaver; }
+bool weatherFetchIsNaver(void) { return hasData; }
 
-bool weatherConfigPreferNaver(void) {
-  ensureSourcePrefs();
-  return preferNaver;
-}
+bool weatherConfigPreferNaver(void) { return true; }
 
-const char *weatherConfigSourceId(void) {
-  ensureSourcePrefs();
-  return preferNaver ? "naver" : "openweather";
-}
+const char *weatherConfigSourceId(void) { return "naver"; }
 
 bool weatherConfigSetSource(const char *src) {
   if (!src || !src[0])
@@ -590,29 +420,7 @@ bool weatherConfigSetSource(const char *src) {
   String s(src);
   s.trim();
   s.toLowerCase();
-  bool nextNaver = true;
-  if (s == "openweather" || s == "ow")
-    nextNaver = false;
-  else if (s == "naver")
-    nextNaver = true;
-  else
-    return false;
-
-  ensureSourcePrefs();
-  preferNaver = nextNaver;
-  Preferences prefs;
-  if (prefs.begin(kPrefsUiNs, false)) {
-    prefs.putString(kKeyWxSrc, preferNaver ? "naver" : "openweather");
-    prefs.end();
-  }
-  publishPreferred();
-  if (hasData)
-    updatedFlag = true;
-  Serial.printf("weather source prefer=%s (active=%s)\n",
-                preferNaver ? "naver" : "openweather",
-                hasData ? (preferredIsNaver ? "naver" : "openweather")
-                        : "none");
-  return true;
+  return s == "naver";
 }
 
 bool weatherFetchGetSunTimes(time_t *sunrise, time_t *sunset) {
@@ -641,18 +449,13 @@ bool weatherFetchOnce(void) {
     return false;
   }
 
-  const bool naverOk = fetchNaver();
-  const bool owOk = fetchOpenWeather();
-  if (!naverOk && !owOk)
+  if (!fetchNaver())
     return false;
 
-  publishPreferred();
+  publishSnap();
   updatedFlag = true;
-  Serial.printf(
-      "weather active=%s (prefer=%s)  T=%.1f RH=%.0f main=%s id=%d\n",
-      preferredIsNaver ? "Naver" : "OpenWeather",
-      preferNaver ? "naver" : "openweather", cachedTempC, cachedHumidityPct,
-      cachedMain, cachedId);
+  Serial.printf("weather active=Naver  T=%.1f RH=%.0f main=%s id=%d\n",
+                cachedTempC, cachedHumidityPct, cachedMain, cachedId);
   return true;
 }
 

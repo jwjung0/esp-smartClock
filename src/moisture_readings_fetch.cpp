@@ -224,6 +224,44 @@ void moistureReadingsFetchBegin(void) {
   Serial.println("moisture readings: ready");
 }
 
+static void rotateSeriesLeft(size_t n, size_t k) {
+  if (n == 0 || k == 0 || k == n)
+    return;
+  k %= n;
+  auto rev = [](size_t a, size_t b) {
+    while (a < b) {
+      --b;
+      const int16_t ts = samples[a];
+      samples[a] = samples[b];
+      samples[b] = ts;
+      const uint8_t tm = sampleMon[a];
+      sampleMon[a] = sampleMon[b];
+      sampleMon[b] = tm;
+      const uint8_t td = sampleDay[a];
+      sampleDay[a] = sampleDay[b];
+      sampleDay[b] = td;
+      const uint8_t th = sampleHour[a];
+      sampleHour[a] = sampleHour[b];
+      sampleHour[b] = th;
+      ++a;
+    }
+  };
+  rev(0, k);
+  rev(k, n);
+  rev(0, n);
+}
+
+static void pushRingSample(size_t *ringN, size_t *ringW, int16_t pct,
+                           uint8_t mon, uint8_t day, uint8_t hour) {
+  samples[*ringW] = pct;
+  sampleMon[*ringW] = mon;
+  sampleDay[*ringW] = day;
+  sampleHour[*ringW] = hour;
+  *ringW = (*ringW + 1) % MOISTURE_READINGS_MAX;
+  if (*ringN < MOISTURE_READINGS_MAX)
+    (*ringN)++;
+}
+
 bool moistureReadingsFetchOnce(void) {
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("moisture readings: not connected");
@@ -247,87 +285,94 @@ bool moistureReadingsFetchOnce(void) {
     return false;
   }
 
-  jsonArenaReset();
-  JsonDocument doc(jsonArenaAllocator());
-  const DeserializationError err = deserializeJson(doc, http.getStream());
-  http.end();
-  yield();
-  if (err) {
-    Serial.printf("moisture readings: JSON %s\n", err.c_str());
-    return false;
-  }
-
-  JsonObject root = doc.as<JsonObject>();
-  if (root.isNull()) {
-    Serial.println("moisture readings: expected object");
-    return false;
-  }
-
-  JsonArray rows = root["hourly"].as<JsonArray>();
-  if (rows.isNull()) {
+  // Full-document parse of ~20d hourly rows overflows the shared JSON arena
+  // (NoMemory). Stream each hourly object; keep a ring of the latest MAX.
+  Stream &stream = http.getStream();
+  if (!stream.find("\"hourly\"") || !stream.find("[")) {
     Serial.println("moisture readings: expected hourly array");
+    http.end();
+    yield();
     return false;
   }
 
   clearSeries();
 
-  Ymd start = {};
-  Ymd end = {};
-  (void)parseAt(root["start"] | "", &start, nullptr);
-  (void)parseAt(root["end"] | "", &end, nullptr);
-
-  const size_t total = rows.size();
-  size_t begin = 0;
-  if (total > MOISTURE_READINGS_MAX)
-    begin = total - MOISTURE_READINGS_MAX;
-
+  size_t ringN = 0;
+  size_t ringW = 0;
   float lastPct = NAN;
-  Ymd prevDay = {};
-  uint16_t span = 0;
 
-  for (size_t i = begin; i < total; ++i) {
-    JsonObject row = rows[i].as<JsonObject>();
-    if (row.isNull())
-      continue;
-    if (sampleCount >= MOISTURE_READINGS_MAX)
+  for (;;) {
+    const int p = stream.peek();
+    if (p < 0)
       break;
-
-    Ymd day = {};
-    int hour = 0;
-    const char *at = row["at"] | "";
-    if (!parseAt(at, &day, &hour)) {
-      samples[sampleCount++] = LV_CHART_POINT_NONE;
-      continue;
-    }
-
-    sampleMon[sampleCount] = (uint8_t)day.m;
-    sampleDay[sampleCount] = (uint8_t)day.d;
-    sampleHour[sampleCount] = (uint8_t)hour;
-
-    if (!prevDay.ok || !sameYmd(prevDay, day)) {
-      span++;
-      prevDay = day;
-    }
-    if (!rangeStart.ok)
-      rangeStart = day;
-    rangeEnd = day;
-
-    if (row["m"].isNull() ||
-        (!row["m"].is<float>() && !row["m"].is<int>() &&
-         !row["m"].is<double>() && !row["m"].is<long>())) {
-      samples[sampleCount++] = LV_CHART_POINT_NONE;
-      continue;
-    }
-    const float pct = row["m"].as<float>();
-    samples[sampleCount++] = toCoord(pct);
-    notePctFloat(pct, &sampleMin, &sampleMax);
-    lastPct = pct;
+    if (p != ' ' && p != '\t' && p != '\n' && p != '\r')
+      break;
+    stream.read();
   }
 
-  if (start.ok)
-    rangeStart = start;
-  if (end.ok)
-    rangeEnd = end;
+  if (stream.peek() == ']') {
+    stream.read();
+  } else {
+    do {
+      jsonArenaReset();
+      JsonDocument doc(jsonArenaAllocator());
+      const DeserializationError err = deserializeJson(doc, stream);
+      if (err) {
+        Serial.printf("moisture readings: JSON %s\n", err.c_str());
+        clearSeries();
+        hasData = false;
+        http.end();
+        yield();
+        return false;
+      }
+
+      JsonObject row = doc.as<JsonObject>();
+      if (row.isNull()) {
+        pushRingSample(&ringN, &ringW, LV_CHART_POINT_NONE, 0, 0, 0);
+      } else {
+        Ymd day = {};
+        int hour = 0;
+        const char *at = row["at"] | "";
+        if (!parseAt(at, &day, &hour)) {
+          pushRingSample(&ringN, &ringW, LV_CHART_POINT_NONE, 0, 0, 0);
+        } else if (row["m"].isNull() ||
+                   (!row["m"].is<float>() && !row["m"].is<int>() &&
+                    !row["m"].is<double>() && !row["m"].is<long>())) {
+          pushRingSample(&ringN, &ringW, LV_CHART_POINT_NONE, (uint8_t)day.m,
+                         (uint8_t)day.d, (uint8_t)hour);
+        } else {
+          const float pct = row["m"].as<float>();
+          pushRingSample(&ringN, &ringW, toCoord(pct), (uint8_t)day.m,
+                         (uint8_t)day.d, (uint8_t)hour);
+          lastPct = pct;
+        }
+      }
+    } while (stream.findUntil(",", "]"));
+  }
+
+  http.end();
+  yield();
+
+  if (ringN == MOISTURE_READINGS_MAX && ringW != 0)
+    rotateSeriesLeft(ringN, ringW);
+  sampleCount = (uint16_t)ringN;
+
+  Ymd prevDay = {};
+  uint16_t span = 0;
+  for (uint16_t i = 0; i < sampleCount; ++i) {
+    if (sampleMon[i] >= 1 && sampleDay[i] >= 1) {
+      const Ymd day = {0, (int)sampleMon[i], (int)sampleDay[i], true};
+      if (!prevDay.ok || !sameYmd(prevDay, day)) {
+        span++;
+        prevDay = day;
+      }
+      if (!rangeStart.ok)
+        rangeStart = day;
+      rangeEnd = day;
+    }
+    if (samples[i] != LV_CHART_POINT_NONE)
+      notePctFloat((float)samples[i], &sampleMin, &sampleMax);
+  }
   daySpan = span;
 
   if (!isnan(lastPct)) {
@@ -342,9 +387,8 @@ bool moistureReadingsFetchOnce(void) {
   if (hasLatest)
     Serial.printf("  latest=%.1f", latestPct);
   if (rangeStart.ok && rangeEnd.ok)
-    Serial.printf("  %04d-%02d-%02d..%04d-%02d-%02d", rangeStart.y,
-                  rangeStart.m, rangeStart.d, rangeEnd.y, rangeEnd.m,
-                  rangeEnd.d);
+    Serial.printf("  %02d-%02d..%02d-%02d", rangeStart.m, rangeStart.d,
+                  rangeEnd.m, rangeEnd.d);
   Serial.println();
   return true;
 }

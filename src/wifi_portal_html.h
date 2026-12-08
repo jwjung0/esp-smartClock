@@ -125,20 +125,6 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
 
   <section class="box">
     <div class="box-head">
-      <h1>Weather</h1>
-    </div>
-    <p class="hint">Outdoor temp / humidity / icon source. The other provider is used if the selected one fails.</p>
-    <div class="chk">
-      <label><input type="radio" name="wx_src" id="wx_naver" value="naver"{{WX_NAVER_CHECKED}}> Naver</label>
-    </div>
-    <div class="chk">
-      <label><input type="radio" name="wx_src" id="wx_ow" value="openweather"{{WX_OW_CHECKED}}> OpenWeather</label>
-    </div>
-    <p class="msg" id="wx_msg" style="display:none"></p>
-  </section>
-
-  <section class="box">
-    <div class="box-head">
       <h1>Soil Moisture</h1>
     </div>
     <p class="hint">Home banner when moisture is at or below Warn %. Critical % uses the darker banner color (must be ≤ Warn).</p>
@@ -398,23 +384,6 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
             blMsg('LED off '+document.getElementById('bl_led_off').value+' · Night '+document.getElementById('bl_night').value+'% · Day '+document.getElementById('bl_day').value+'%',true);
           }else{blMsg('Save failed',false);}
         }).catch(()=>blMsg('Save failed',false));
-    });
-    function wxMsg(t,ok){
-      const m=document.getElementById('wx_msg');
-      m.style.display='block';m.style.color=ok?'#7d7':'#effa5c';m.textContent=t;
-    }
-    function wxPost(src){
-      fetch('/weather',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'src='+encodeURIComponent(src)})
-        .then(r=>r.json()).then(j=>{
-          if(j&&j.ok){wxMsg(src==='naver'?'Naver':'OpenWeather',true);}
-          else{wxMsg('Save failed',false);}
-        }).catch(()=>wxMsg('Save failed',false));
-    }
-    document.getElementById('wx_naver').addEventListener('change',()=>{
-      if(document.getElementById('wx_naver').checked)wxPost('naver');
-    });
-    document.getElementById('wx_ow').addEventListener('change',()=>{
-      if(document.getElementById('wx_ow').checked)wxPost('openweather');
     });
     function moistMsg(t,ok){
       const m=document.getElementById('moist_msg');

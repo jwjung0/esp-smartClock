@@ -7,7 +7,6 @@
 #include "market_fetch.h"
 #include "moisture_readings_fetch.h"
 #include "power_policy.h"
-#include "weather_fetch.h"
 #include "wifi_portal_html.h"
 
 #include <ArduinoJson.h>
@@ -310,7 +309,6 @@ static void handleRoot() {
   const float blLuxOff = blCtrlLuxOff();
   const uint8_t blNightPct = blCtrlNightPct();
   const uint8_t blDayPct = blCtrlDayPct();
-  const bool wxPreferNaver = weatherConfigPreferNaver();
   const uint8_t moistWarnPct = moistureConfigWarnPct();
   const uint8_t moistCritPct = moistureConfigCritPct();
 
@@ -355,8 +353,8 @@ static void handleRoot() {
   const char *keys[] = {
       "MSG_BLOCK",         "SSID",     "IP",           "MDNS_LINE",
       "DATE_COLOR",        "CLOCK_COLOR", "BL_CHECKED", "BL_LED_OFF",
-      "BL_NIGHT",          "BL_DAY",   "WX_NAVER_CHECKED", "WX_OW_CHECKED",
-      "MOIST_WARN",        "MOIST_CRIT", "FLASH_LINE",  "MARKET_JSON",
+      "BL_NIGHT",          "BL_DAY",   "MOIST_WARN",    "MOIST_CRIT",
+      "FLASH_LINE",        "MARKET_JSON",
   };
   const char *vals[] = {
       msgBlock.c_str(),
@@ -369,8 +367,6 @@ static void handleRoot() {
       blLuxOffBuf,
       blNightBuf,
       blDayBuf,
-      wxPreferNaver ? " checked" : "",
-      wxPreferNaver ? "" : " checked",
       moistWarnBuf,
       moistCritBuf,
       flashEsc.c_str(),
@@ -593,17 +589,6 @@ static void handleBacklight() {
   server.send(200, "application/json", buf);
 }
 
-static void handleWeather() {
-  const String src = server.arg("src");
-  if (!weatherConfigSetSource(src.c_str())) {
-    server.send(400, "application/json", "{\"ok\":false}");
-    return;
-  }
-  // Refresh on next/current wake so both sources stay warm for fallback.
-  marketFetchRequestRefresh();
-  server.send(200, "application/json", "{\"ok\":true}");
-}
-
 static void handleMoisture() {
   const String warnArg = server.arg("warn");
   const String critArg = server.arg("crit");
@@ -668,7 +653,6 @@ static void setupHttpRoutes() {
   server.on("/connect", HTTP_POST, handleConnect);
   server.on("/colors", HTTP_POST, handleColors);
   server.on("/backlight", HTTP_POST, handleBacklight);
-  server.on("/weather", HTTP_POST, handleWeather);
   server.on("/moisture", HTTP_POST, handleMoisture);
   server.on("/market", HTTP_GET, handleMarketGet);
   server.on("/market", HTTP_POST, handleMarketPost);
