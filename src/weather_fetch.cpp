@@ -408,21 +408,6 @@ bool weatherFetchGetId(int *idOut) {
   return true;
 }
 
-bool weatherFetchIsNaver(void) { return hasData; }
-
-bool weatherConfigPreferNaver(void) { return true; }
-
-const char *weatherConfigSourceId(void) { return "naver"; }
-
-bool weatherConfigSetSource(const char *src) {
-  if (!src || !src[0])
-    return false;
-  String s(src);
-  s.trim();
-  s.toLowerCase();
-  return s == "naver";
-}
-
 bool weatherFetchGetSunTimes(time_t *sunrise, time_t *sunset) {
   if (!hasSunTimes)
     return false;
@@ -467,10 +452,6 @@ bool weatherFetchHasData(void) { return false; }
 bool weatherFetchTakeUpdated(void) { return false; }
 bool weatherFetchGet(float *, float *, char *, size_t) { return false; }
 bool weatherFetchGetId(int *) { return false; }
-bool weatherFetchIsNaver(void) { return false; }
-bool weatherConfigPreferNaver(void) { return true; }
-const char *weatherConfigSourceId(void) { return "naver"; }
-bool weatherConfigSetSource(const char *) { return false; }
 bool weatherFetchGetSunTimes(time_t *, time_t *) { return false; }
 bool weatherFetchGetHiLo(float *, float *) { return false; }
 

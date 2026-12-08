@@ -21,13 +21,6 @@ bool weatherFetchGet(float *tempC, float *humidityPct, char *mainOut,
 // Condition id: Naver wetrCd.
 bool weatherFetchGetId(int *idOut);
 
-// true when outdoor snapshot is valid (always Naver).
-bool weatherFetchIsNaver(void);
-
-bool weatherConfigPreferNaver(void);
-const char *weatherConfigSourceId(void); // always "naver"
-bool weatherConfigSetSource(const char *src); // accepts "naver" only
-
 // UTC unix sunrise/sunset from last successful fetch.
 bool weatherFetchGetSunTimes(time_t *sunrise, time_t *sunset);
 
