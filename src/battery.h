@@ -2,7 +2,7 @@
 
 // Two equal 10k resistors from the booster input (cell) to GND.
 // The ADC tap is the midpoint, so Vcell = 2 * Vadc.
-// Percent is linear: 3.30 V = 0, 4.20 V = 100.
+// Percent is linear: 3.30 V = 0, 4.10 V = 100 (charger top).
 
 void batteryBegin();
 

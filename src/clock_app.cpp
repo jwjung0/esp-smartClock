@@ -1207,7 +1207,7 @@ static const uint32_t kBatNormalHex = 0xFFFFFF; // same as seconds (ui_ss1)
 static const lv_opa_t kBatNormalOpa = LV_OPA_90; // white at 90%
 static const uint32_t kBatLowHex = 0xFF3B30; // red at or below kBatLowPct
 
-static lv_obj_t *batRoot = nullptr;
+static lv_obj_t *batRoot = nullptr;;
 static lv_obj_t *batBody = nullptr;
 static lv_obj_t *batNub = nullptr;
 static lv_obj_t *batFill = nullptr;

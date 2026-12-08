@@ -5,9 +5,10 @@
 #include <Arduino.h>
 
 // Equal 10k / 10k divider: Vcell = 2 * Vadc.
+// Linear percent: 3.30 V = 0, 4.10 V = 100 (charger top).
 static const uint32_t kDividerScale = 2;
 static const int kEmptyMv = 3300;
-static const int kFullMv = 4200;
+static const int kFullMv = 4100;
 static const uint32_t kSampleMs = 5000;
 static const int kSamples = 8;
 
