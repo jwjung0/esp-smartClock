@@ -195,6 +195,10 @@ static void applyBrightness(void) {
     } else {
       writeDuty(luxToDuty(luxEma));
     }
+    // Monitor only.
+    const int blPct =
+        (int)lroundf((float)dutyCurrent * 100.0f / (float)kBlPwmMax);
+    Serial.printf("lux=%.1f  bl=%d%%\n", lux, blPct);
   } else {
     luxRaw = NAN;
     darkOff = false;
