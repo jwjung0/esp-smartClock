@@ -27,5 +27,5 @@
 #define PIN_TOUCH_OUT 4
 
 // LiPo sense — ADC1 (Wi‑Fi safe), input-only pin. Midpoint of two 10k
-// from the DC-DC booster input (cell) to GND. Avoid GPIO 25–27 (ADC2).
+// from LiPo + (cell / TP4056 B+) to GND. Avoid GPIO 25–27 (ADC2).
 #define PIN_BAT_ADC 34

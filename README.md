@@ -66,7 +66,9 @@ Share the climate I2C bus on both boards (VEML `0x10` does not collide with BMx/
 | GND    | GND           | GND             |
 | OUT    | 18 (D3)       | 4               |
 
-**Battery (ADC1)** — two equal **10 kΩ** resistors in series from the DC-DC booster **input** (LiPo +) to GND; wire the midpoint to the ADC pin. `Vcell = 2 × Vadc` (4.2 V → 2.1 V at the pin). Use an ADC1 pin so Wi‑Fi does not disturb readings.
+**Power** — **no 5 V boost**. LiPo **3.7 V** (via TP4056 **B+**/OUT) feeds the ESP **3V3** rail (do **not** use 5 V VIN). All peripherals stay on **3V3**.
+
+**Battery (ADC1)** — two equal **10 kΩ** resistors in series from **LiPo +** (cell / TP4056 B+) to GND; wire the midpoint to the ADC pin. `Vcell = 2 × Vadc` (4.2 V → 2.1 V at the pin). Use an ADC1 pin so Wi‑Fi does not disturb readings.
 
 | Divider tap | `s2mini` GPIO | `esp32dev` GPIO     |
 | ----------- | ------------- | ------------------- |
@@ -85,7 +87,7 @@ Reference unit prices for one build (esp32dev setup).
 | Temp / humidity | BME280 or BMP280 + AHT20 |      1,750 |
 | Ambient light   | VEML7700                 |      2,250 |
 | Case            | Enclosure                |      3,500 |
-| Power           | TP4056 + DC-DC 5V        |        900 |
+| Power           | TP4056                   |        400 |
 | Touch           | TTP223                   |        400 |
 | LiPo Battery    | 3.7V 803040 10000mA      |       4300 |
 | **Total**       |                          | **25,900** |
@@ -101,7 +103,7 @@ Reference unit prices for one build (esp32dev setup).
 
 Typical duty: portal **1 min** after boot, then Wi‑Fi off; brief wakes every **30 min** (+ daily NTP) — average stays near the Wi‑Fi-off figure.
 
-**1000 mAh LiPo** (via TP4056 + boost 5 V → VIN): cell draw ≈ **1.5×** USB mA → ~**7–10 h** day BL / Wi‑Fi off; ~**12–16 h** night dim; ~**3 h** if Wi‑Fi stays on. Pack alone is a buffer, not full day+night at day brightness.
+**1000 mAh LiPo** (TP4056 → **3.7 V** → **3V3**, no boost): cell draw ≈ USB mA (no boost loss) → ~**12–14 h** day BL / Wi‑Fi off; ~**20–24 h** night dim; ~**4–5 h** if Wi‑Fi stays on. Pack alone is a buffer, not full day+night at day brightness.
 
 **Solar (TP4056, ≥5 V panel):** break-even while sun is up ≳ **150 mA** into the charger; to recover overnight in ~5 peak hours ≳ **500–700 mA** avg in those hours (or ~**1–2 W** 5–6 V panel with margin).
 
