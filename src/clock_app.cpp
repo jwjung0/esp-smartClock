@@ -1186,7 +1186,7 @@ static void refreshWeatherIconFromCache() {
 }
 
 // iOS-style battery gauge in the ui_wifi slot (40x20: 36x20 body + nub).
-// Number sits inside the body with no % sign. Two stacked labels: accent on the
+// Number sits inside the body with no % sign. Two stacked labels: white on the
 // empty part, black inside the fill clip, so digits flip contrast at the fill.
 //
 // LVGL child coords are relative to the parent's content area (inside pad +
@@ -1199,8 +1199,10 @@ static const lv_coord_t kBatBorder = 2;
 static const lv_coord_t kBatInnerW = kBatBodyW - 2 * kBatBorder;
 static const lv_coord_t kBatInnerH = kBatH - 2 * kBatBorder;
 static const int kBatLowPct = 20;
-static const uint32_t kBatNormalHex = 0xFFFFFF; // same as seconds (ui_ss1)
-static const lv_opa_t kBatNormalOpa = LV_OPA_90; // white at 90%
+// White fill + white@50 unfilled on black; dual labels handle digit contrast.
+static const uint32_t kBatNormalHex = 0xFFFFFF;
+static const lv_opa_t kBatNormalOpa = LV_OPA_COVER;
+static const lv_opa_t kBatUnfilledOpa = LV_OPA_50;
 static const uint32_t kBatLowHex = 0xFF3B30; // red at or below kBatLowPct
 
 static lv_obj_t *batRoot = nullptr;;
@@ -1247,7 +1249,9 @@ static void ensureBatteryGauge() {
   lv_obj_set_style_radius(batBody, 5, kMain);
   lv_obj_set_style_border_width(batBody, kBatBorder, kMain);
   lv_obj_set_style_border_side(batBody, LV_BORDER_SIDE_FULL, kMain);
-  lv_obj_set_style_bg_opa(batBody, LV_OPA_TRANSP, kMain);
+  // Unfilled interior: fill color at kBatUnfilledOpa (updated with accent).
+  lv_obj_set_style_bg_color(batBody, lv_color_hex(kBatNormalHex), kMain);
+  lv_obj_set_style_bg_opa(batBody, kBatUnfilledOpa, kMain);
   lv_obj_set_style_clip_corner(batBody, true, kMain);
 
   batNub = makeBatBox(batRoot, kBatNubW, kBatNubH);
@@ -1290,12 +1294,15 @@ static void updateBatteryGauge() {
     const lv_color_t accent = lv_color_hex(accentHex);
     lv_obj_set_style_border_color(batBody, accent, kMain);
     lv_obj_set_style_border_opa(batBody, accentOpa, kMain);
+    lv_obj_set_style_bg_color(batBody, accent, kMain);
+    lv_obj_set_style_bg_opa(batBody, kBatUnfilledOpa, kMain);
     lv_obj_set_style_bg_color(batNub, accent, kMain);
     lv_obj_set_style_bg_opa(batNub, accentOpa, kMain);
     lv_obj_set_style_bg_color(batFill, accent, kMain);
     lv_obj_set_style_bg_opa(batFill, accentOpa, kMain);
-    lv_obj_set_style_text_color(batLabelLight, accent, kMain);
-    lv_obj_set_style_text_opa(batLabelLight, accentOpa, kMain);
+    // White on unfilled (~gray); black label inside fill stays as-is.
+    lv_obj_set_style_text_color(batLabelLight, lv_color_white(), kMain);
+    lv_obj_set_style_text_opa(batLabelLight, LV_OPA_COVER, kMain);
     batShownColor = accentHex;
     batShownOpa = accentOpa;
   }
