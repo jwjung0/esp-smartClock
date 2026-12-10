@@ -1202,7 +1202,7 @@ static const int kBatLowPct = 20;
 // White fill + white@50 unfilled on black; dual labels handle digit contrast.
 static const uint32_t kBatNormalHex = 0xFFFFFF;
 static const lv_opa_t kBatNormalOpa = LV_OPA_COVER;
-static const lv_opa_t kBatUnfilledOpa = LV_OPA_50;
+static const lv_opa_t kBatUnfilledOpa = LV_OPA_60;
 static const uint32_t kBatLowHex = 0xFF3B30; // red at or below kBatLowPct
 
 static lv_obj_t *batRoot = nullptr;;
