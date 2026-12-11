@@ -103,23 +103,30 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
         <span class="slider"></span>
       </label>
     </div>
-    <p class="hint">On: brightness follows ambient light (LED off below lux threshold → Night % → Day % in room light; Day 100% = full PWM).</p>
+    <p class="hint">On: below Night lux → LED off; Night BL % at Night lux → Day BL % at Day lux (log curve). Day BL 100% = full PWM.</p>
     <p class="hint">Off: full brightness.</p>
-    <div class="mkt-add" style="grid-template-columns:1fr 1fr 1fr">
+    <p class="status" style="margin:.35rem 0 .75rem">Current lux: <span id="bl_lux">—</span></p>
+    <div class="mkt-add" style="grid-template-columns:1fr 1fr;margin-top:.35rem">
       <div>
-        <label for="bl_led_off">LED off</label>
-        <input type="number" id="bl_led_off" min="0.1" max="100" step="0.1" value="{{BL_LED_OFF}}">
+        <label for="bl_night_lux">Night lux</label>
+        <input type="number" id="bl_night_lux" min="0.1" max="100" step="0.1" value="{{BL_NIGHT_LUX}}">
       </div>
       <div>
-        <label for="bl_night">Night %</label>
+        <label for="bl_night">BL (%)</label>
         <input type="number" id="bl_night" min="1" max="100" step="1" value="{{BL_NIGHT}}">
       </div>
+    </div>
+    <div class="mkt-add" style="grid-template-columns:1fr 1fr;margin-top:.35rem">
       <div>
-        <label for="bl_day">Day %</label>
+        <label for="bl_day_lux">Day lux</label>
+        <input type="number" id="bl_day_lux" min="1" max="2000" step="1" value="{{BL_DAY_LUX}}">
+      </div>
+      <div>
+        <label for="bl_day">BL (%)</label>
         <input type="number" id="bl_day" min="1" max="100" step="1" value="{{BL_DAY}}">
       </div>
     </div>
-    <button type="button" id="bl_save">Save levels</button>
+    <button type="button" id="bl_apply">Apply</button>
     <p class="msg" id="bl_msg" style="display:none"></p>
   </section>
 
@@ -352,38 +359,58 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
       const m=document.getElementById('bl_msg');
       m.style.display='block';m.style.color=ok?'#7d7':'#effa5c';m.textContent=t;
     }
+    function blSetLux(v){
+      const el=document.getElementById('bl_lux');
+      if(!el)return;
+      if(v==null||!Number.isFinite(Number(v)))el.textContent='—';
+      else el.textContent=Number(v).toFixed(1);
+    }
     function blClamp(){
-      let o=parseFloat(document.getElementById('bl_led_off').value);
+      let nl=parseFloat(document.getElementById('bl_night_lux').value);
+      let dl=parseFloat(document.getElementById('bl_day_lux').value);
       let n=parseInt(document.getElementById('bl_night').value,10);
       let d=parseInt(document.getElementById('bl_day').value,10);
-      if(!Number.isFinite(o))o=1.0;if(!Number.isFinite(n))n=20;if(!Number.isFinite(d))d=80;
-      o=Math.min(100,Math.max(0.1,o));
+      if(!Number.isFinite(nl))nl=1.0;if(!Number.isFinite(dl))dl=450;
+      if(!Number.isFinite(n))n=20;if(!Number.isFinite(d))d=80;
+      nl=Math.min(100,Math.max(0.1,nl));
+      dl=Math.min(2000,Math.max(1,dl));
+      if(dl<=nl)dl=Math.min(2000,nl+1);
       n=Math.min(100,Math.max(1,n));d=Math.min(100,Math.max(1,d));
       if(n>d)n=d;
-      document.getElementById('bl_led_off').value=o.toFixed(1);
+      document.getElementById('bl_night_lux').value=nl.toFixed(1);
+      document.getElementById('bl_day_lux').value=String(Math.round(dl));
       document.getElementById('bl_night').value=String(n);
       document.getElementById('bl_day').value=String(d);
-      return{o:o,n:n,d:d};
+      return{nl:nl,dl:dl,n:n,d:d};
     }
+    function blRefreshLux(){
+      fetch('/backlight',{cache:'no-store'}).then(r=>r.json()).then(j=>{
+        if(j)blSetLux(j.lux);
+      }).catch(()=>{});
+    }
+    blRefreshLux();
+    setInterval(blRefreshLux,3000);
     document.getElementById('bl_auto').addEventListener('change',()=>{
       const on=!!document.getElementById('bl_auto').checked;
       fetch('/backlight',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'auto='+(on?'1':'0')})
         .then(r=>r.json()).then(j=>{
-          if(j&&j.ok){blMsg(on?'Auto brightness On':'Auto brightness Off',true);}
-          else{blMsg('Save failed',false);}
-        }).catch(()=>blMsg('Save failed',false));
+          if(j&&j.ok){blMsg(on?'Auto brightness On':'Auto brightness Off',true);blSetLux(j.lux);}
+          else{blMsg('Apply failed',false);}
+        }).catch(()=>blMsg('Apply failed',false));
     });
-    document.getElementById('bl_save').addEventListener('click',()=>{
+    document.getElementById('bl_apply').addEventListener('click',()=>{
       const v=blClamp();
-      fetch('/backlight',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'led_off='+encodeURIComponent(v.o.toFixed(1))+'&night='+v.n+'&day='+v.d})
+      fetch('/backlight',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'night_lux='+encodeURIComponent(v.nl.toFixed(1))+'&day_lux='+encodeURIComponent(String(Math.round(v.dl)))+'&night='+v.n+'&day='+v.d})
         .then(r=>r.json()).then(j=>{
           if(j&&j.ok){
-            if(j.led_off!=null)document.getElementById('bl_led_off').value=Number(j.led_off).toFixed(1);
+            if(j.night_lux!=null)document.getElementById('bl_night_lux').value=Number(j.night_lux).toFixed(1);
+            if(j.day_lux!=null)document.getElementById('bl_day_lux').value=String(Math.round(Number(j.day_lux)));
             if(j.night!=null)document.getElementById('bl_night').value=String(j.night);
             if(j.day!=null)document.getElementById('bl_day').value=String(j.day);
-            blMsg('LED off '+document.getElementById('bl_led_off').value+' · Night '+document.getElementById('bl_night').value+'% · Day '+document.getElementById('bl_day').value+'%',true);
-          }else{blMsg('Save failed',false);}
-        }).catch(()=>blMsg('Save failed',false));
+            blSetLux(j.lux);
+            blMsg('Night '+document.getElementById('bl_night_lux').value+' lux / '+document.getElementById('bl_night').value+'% · Day '+document.getElementById('bl_day_lux').value+' lux / '+document.getElementById('bl_day').value+'%',true);
+          }else{blMsg('Apply failed',false);}
+        }).catch(()=>blMsg('Apply failed',false));
     });
     function moistMsg(t,ok){
       const m=document.getElementById('moist_msg');
@@ -410,6 +437,17 @@ static const char WIFI_PORTAL_HTML[] = R"WIFIHTML(
           }else{moistMsg('Save failed',false);}
         }).catch(()=>moistMsg('Save failed',false));
     });
+    // Keep boot SoftAP/STA up past the 1 min window while this tab is open.
+    (function(){
+      const ping=()=>fetch('/portal/ping',{method:'POST',cache:'no-store'}).catch(()=>{});
+      const bye=()=>{
+        try{navigator.sendBeacon('/portal/bye');}
+        catch(e){fetch('/portal/bye',{method:'POST',keepalive:true,cache:'no-store'}).catch(()=>{});}
+      };
+      ping();
+      setInterval(ping,5000);
+      window.addEventListener('pagehide',bye);
+    })();
   </script>
 </body>
 </html>

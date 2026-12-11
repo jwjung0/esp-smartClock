@@ -10,7 +10,7 @@ extern "C" {
 // LEDC PWM on PIN_TFT_BL + lux→duty (shared by app and checkup).
 void blCtrlBegin(void);
 
-// Load auto-brightness + night/day % from NVS (call once at boot after Serial).
+// Load auto-brightness + night/day lux/% from NVS (call once at boot after Serial).
 void blCtrlLoadPrefs(void);
 
 // on=false → duty 0; on=true → lux map if auto on, else full.
@@ -30,27 +30,31 @@ float blCtrlLuxEma(void);
 bool blCtrlAutoEnabled(void);
 void blCtrlSetAutoEnabled(bool enabled);
 
-// Lux below this → LED off (default 1.0). Also the night-end of the lux→duty curve.
+// Night-end lux (default 1.0): below → LED off; at → night BL %.
 float blCtrlLuxOff(void);
+
+// Day-end lux (default 450): at/above → day BL %. Persisted in NVS clockui.
+float blCtrlLuxBright(void);
 
 // Night floor / day peak as percent of full PWM (defaults 20 / 80).
 // Clamped 1–100; night is forced ≤ day. Persisted in NVS clockui.
 uint8_t blCtrlNightPct(void);
 uint8_t blCtrlDayPct(void);
 
-// Persist lux-off + night/day %. luxOff clamped to a small positive range.
-bool blCtrlSetLevels(float luxOff, uint8_t nightPct, uint8_t dayPct);
+// Persist night/day lux + BL %. Re-applies PWM immediately when backlight is on.
+bool blCtrlSetLevels(float nightLux, float dayLux, uint8_t nightPct,
+                     uint8_t dayPct);
 
 // True when backlight is requested on (PWM or full).
 bool blCtrlWantOn(void);
 
-// Latched dark-off (duty 0). Cleared only by touch wake, not by brighter ambient.
+// Latched dark-off (duty 0). Cleared by touch wake, or portal Apply when lux ≥ night.
 bool blCtrlIsDarkOff(void);
 
 // Tap wake: clear dark-off latch; 30s hold if still dark, else stay on via auto-BL.
 void blCtrlTouchWake(void);
 
-// True when auto on and lux EMA is strictly below the LED-off floor.
+// True when auto on and lux EMA is strictly below the night lux floor.
 bool blCtrlLuxBelowDark(void);
 
 // After CPU light sleep: re-attach LEDC and restore last duty.

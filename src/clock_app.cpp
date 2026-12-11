@@ -1186,8 +1186,8 @@ static void refreshWeatherIconFromCache() {
 }
 
 // iOS-style battery gauge in the ui_wifi slot (40x20: 36x20 body + nub).
-// Number sits inside the body with no % sign. Two stacked labels: white on the
-// empty part, black inside the fill clip, so digits flip contrast at the fill.
+// Number sits inside the body with no % sign. Digits are black on both the
+// unfilled@60 area and the solid fill (dark label clipped to fill width).
 //
 // LVGL child coords are relative to the parent's content area (inside pad +
 // border). Place fill/labels at (0, …) — do not add another border offset.
@@ -1261,7 +1261,7 @@ static void ensureBatteryGauge() {
   // Content-area coords: (0,0) is already flush with the inner border edge.
   const lv_coord_t textY =
       (kBatInnerH - lv_font_get_line_height(&lv_font_montserrat_14)) / 2;
-  batLabelLight = makeBatLabel(batBody, lv_color_white(), 0, textY);
+  batLabelLight = makeBatLabel(batBody, lv_color_black(), 0, textY);
 
   // Fill covers the full content height so it meets the outline top/bottom.
   batFill = makeBatBox(batBody, 0, kBatInnerH);
@@ -1298,8 +1298,8 @@ static void updateBatteryGauge() {
     lv_obj_set_style_bg_opa(batNub, accentOpa, kMain);
     lv_obj_set_style_bg_color(batFill, accent, kMain);
     lv_obj_set_style_bg_opa(batFill, accentOpa, kMain);
-    // White on unfilled@60; black label inside fill stays as-is.
-    lv_obj_set_style_text_color(batLabelLight, lv_color_white(), kMain);
+    // Same black as filled digits on white@60 unfilled.
+    lv_obj_set_style_text_color(batLabelLight, lv_color_black(), kMain);
     lv_obj_set_style_text_opa(batLabelLight, LV_OPA_COVER, kMain);
     batShownColor = accentHex;
     batShownOpa = accentOpa;
@@ -1855,7 +1855,7 @@ static void closeBootConfigWindow() {
   bootConfigOpen = false;
   wifiConfigRadioOff();
   updateWifiIcon();
-  Serial.println("Boot config window closed (1 min)");
+  Serial.println("Boot config window closed");
 }
 
 enum class NtpPhase : uint8_t { Idle, Waking, Waiting, MarketWait };
@@ -2028,7 +2028,8 @@ void clockAppSetup() {
   bootConfigUntilMs = millis() + kBootConfigMs;
   nextNtpSyncMs = millis() + kDailySyncMs;
   if (bootConfigOpen)
-    Serial.println("Boot config window: 1 min (then WiFi off)");
+    Serial.println(
+        "Boot config window: 1 min (WiFi stays on while portal page open)");
 
   bmeSensorBegin();
   lightSensorBegin();
@@ -2166,7 +2167,9 @@ void clockAppLoop() {
 
   // Portal DNS/HTTP runs on its own task — do not call wifiConfigLoop here.
   if (bootConfigOpen) {
-    if ((int32_t)(millis() - bootConfigUntilMs) >= 0)
+    // After 1 min, keep the radio only while the portal page is open.
+    if ((int32_t)(millis() - bootConfigUntilMs) >= 0 &&
+        !wifiConfigPortalPageOpen())
       closeBootConfigWindow();
   } else {
     serviceDailyNtp();

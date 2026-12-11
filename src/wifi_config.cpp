@@ -15,6 +15,7 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <errno.h>
@@ -41,6 +42,15 @@ static volatile bool portalBusy = false;
 // Written only by the portal task (and once at the end of wifiConfigBegin).
 static volatile bool cachedStaUp = false;
 static volatile bool cachedRadioOn = false;
+// Boot window hold: millis deadline while the portal HTML tab is open.
+static volatile uint32_t portalPageUntilMs = 0;
+static const uint32_t kPortalPageHoldMs = 45000;
+
+static void touchPortalPage() {
+  portalPageUntilMs = millis() + kPortalPageHoldMs;
+}
+
+static void clearPortalPage() { portalPageUntilMs = 0; }
 
 // After the portal task owns WiFi/HTTP, never pump LVGL from wifiIdle —
 // connectSta/handleConnect may run on that task.
@@ -306,7 +316,8 @@ static void handleRoot() {
         F("{\"v\":1,\"d\":{\"KS\":1,\"KQ\":1,\"NQ\":1,\"USD\":1},\"c\":[]}");
 
   const bool blAutoOn = blCtrlAutoEnabled();
-  const float blLuxOff = blCtrlLuxOff();
+  const float blNightLux = blCtrlLuxOff();
+  const float blDayLux = blCtrlLuxBright();
   const uint8_t blNightPct = blCtrlNightPct();
   const uint8_t blDayPct = blCtrlDayPct();
   const uint8_t moistWarnPct = moistureConfigWarnPct();
@@ -339,8 +350,10 @@ static void handleRoot() {
            (unsigned)((flashTotal + 1023) / 1024));
   const String flashEsc = htmlEscape(String(flashRaw));
 
-  char blLuxOffBuf[16];
-  snprintf(blLuxOffBuf, sizeof(blLuxOffBuf), "%.1f", blLuxOff);
+  char blNightLuxBuf[16];
+  snprintf(blNightLuxBuf, sizeof(blNightLuxBuf), "%.1f", blNightLux);
+  char blDayLuxBuf[16];
+  snprintf(blDayLuxBuf, sizeof(blDayLuxBuf), "%.0f", blDayLux);
   char blNightBuf[8];
   snprintf(blNightBuf, sizeof(blNightBuf), "%u", (unsigned)blNightPct);
   char blDayBuf[8];
@@ -351,10 +364,10 @@ static void handleRoot() {
   snprintf(moistCritBuf, sizeof(moistCritBuf), "%u", (unsigned)moistCritPct);
 
   const char *keys[] = {
-      "MSG_BLOCK",         "SSID",     "IP",           "MDNS_LINE",
-      "DATE_COLOR",        "CLOCK_COLOR", "BL_CHECKED", "BL_LED_OFF",
-      "BL_NIGHT",          "BL_DAY",   "MOIST_WARN",    "MOIST_CRIT",
-      "FLASH_LINE",        "MARKET_JSON",
+      "MSG_BLOCK",    "SSID",        "IP",           "MDNS_LINE",
+      "DATE_COLOR",   "CLOCK_COLOR", "BL_CHECKED",   "BL_NIGHT_LUX",
+      "BL_DAY_LUX",   "BL_NIGHT",    "BL_DAY",       "MOIST_WARN",
+      "MOIST_CRIT",   "FLASH_LINE",  "MARKET_JSON",
   };
   const char *vals[] = {
       msgBlock.c_str(),
@@ -364,7 +377,8 @@ static void handleRoot() {
       dateHtml.c_str(),
       clockHtml.c_str(),
       blAutoOn ? " checked" : "",
-      blLuxOffBuf,
+      blNightLuxBuf,
+      blDayLuxBuf,
       blNightBuf,
       blDayBuf,
       moistWarnBuf,
@@ -436,11 +450,23 @@ static void handleRoot() {
   }
   if (!sendOk)
     Serial.println("portal page send incomplete");
+  else
+    touchPortalPage(); // hold radio until JS heartbeats (or tab closes)
 
   if (owned)
     free(owned);
   else
     jsonArenaReset(); // clear HTML scratch; keep the contiguous block
+}
+
+static void handlePortalPing() {
+  touchPortalPage();
+  server.send(204);
+}
+
+static void handlePortalBye() {
+  clearPortalPage();
+  server.send(204);
 }
 
 static String scanCache = "[]";
@@ -553,9 +579,43 @@ static void handleColors() {
   }
 }
 
+static void appendLuxJson(char *dst, size_t cap, float lux) {
+  if (!dst || !cap)
+    return;
+  if (!isfinite(lux)) {
+    snprintf(dst, cap, "null");
+    return;
+  }
+  snprintf(dst, cap, "%.1f", (double)lux);
+}
+
+static void sendBacklightStatus(bool ok) {
+  char luxBuf[16];
+  // Prefer raw sample; fall back to EMA so the portal still shows a value.
+  float lux = blCtrlLuxRaw();
+  if (!isfinite(lux))
+    lux = blCtrlLuxEma();
+  appendLuxJson(luxBuf, sizeof(luxBuf), lux);
+
+  char buf[192];
+  snprintf(buf, sizeof(buf),
+           "{\"ok\":%s,\"lux\":%s,\"night_lux\":%.1f,\"day_lux\":%.0f,"
+           "\"night\":%u,\"day\":%u,\"auto\":%s}",
+           ok ? "true" : "false", luxBuf, (double)blCtrlLuxOff(),
+           (double)blCtrlLuxBright(), (unsigned)blCtrlNightPct(),
+           (unsigned)blCtrlDayPct(),
+           blCtrlAutoEnabled() ? "true" : "false");
+  server.send(ok ? 200 : 400, "application/json", buf);
+}
+
+static void handleBacklightGet() { sendBacklightStatus(true); }
+
 static void handleBacklight() {
   const String autoArg = server.arg("auto");
-  const String ledOffArg = server.arg("led_off");
+  String nightLuxArg = server.arg("night_lux");
+  if (!nightLuxArg.length())
+    nightLuxArg = server.arg("led_off"); // old portal field name
+  const String dayLuxArg = server.arg("day_lux");
   const String nightArg = server.arg("night");
   const String dayArg = server.arg("day");
 
@@ -563,30 +623,28 @@ static void handleBacklight() {
     const bool on =
         autoArg != "0" && autoArg != "false" && autoArg != "off";
     blCtrlSetAutoEnabled(on);
-    server.send(200, "application/json", "{\"ok\":true}");
+    sendBacklightStatus(true);
     return;
   }
 
-  if (!ledOffArg.length() || !nightArg.length() || !dayArg.length()) {
-    server.send(400, "application/json", "{\"ok\":false}");
+  if (!nightLuxArg.length() || !dayLuxArg.length() || !nightArg.length() ||
+      !dayArg.length()) {
+    sendBacklightStatus(false);
     return;
   }
 
-  const float ledOff = ledOffArg.toFloat();
+  const float nightLux = nightLuxArg.toFloat();
+  const float dayLux = dayLuxArg.toFloat();
   const int night = nightArg.toInt();
   const int day = dayArg.toInt();
-  if (!(ledOff > 0.0f) || night < 1 || night > 100 || day < 1 || day > 100) {
-    server.send(400, "application/json", "{\"ok\":false}");
+  if (!(nightLux > 0.0f) || !(dayLux > 0.0f) || night < 1 || night > 100 ||
+      day < 1 || day > 100) {
+    sendBacklightStatus(false);
     return;
   }
 
-  (void)blCtrlSetLevels(ledOff, (uint8_t)night, (uint8_t)day);
-  char buf[96];
-  snprintf(buf, sizeof(buf),
-           "{\"ok\":true,\"led_off\":%.1f,\"night\":%u,\"day\":%u}",
-           (double)blCtrlLuxOff(), (unsigned)blCtrlNightPct(),
-           (unsigned)blCtrlDayPct());
-  server.send(200, "application/json", buf);
+  (void)blCtrlSetLevels(nightLux, dayLux, (uint8_t)night, (uint8_t)day);
+  sendBacklightStatus(true);
 }
 
 static void handleMoisture() {
@@ -652,10 +710,13 @@ static void setupHttpRoutes() {
   server.on("/scan", HTTP_GET, handleScan);
   server.on("/connect", HTTP_POST, handleConnect);
   server.on("/colors", HTTP_POST, handleColors);
+  server.on("/backlight", HTTP_GET, handleBacklightGet);
   server.on("/backlight", HTTP_POST, handleBacklight);
   server.on("/moisture", HTTP_POST, handleMoisture);
   server.on("/market", HTTP_GET, handleMarketGet);
   server.on("/market", HTTP_POST, handleMarketPost);
+  server.on("/portal/ping", HTTP_POST, handlePortalPing);
+  server.on("/portal/bye", HTTP_POST, handlePortalBye);
   // Captive portal probes
   server.on("/generate_204", HTTP_GET, handleCaptive);
   server.on("/hotspot-detect.html", HTTP_GET, handleCaptive);
@@ -677,6 +738,7 @@ static void ensureHttp() {
 void wifiConfigSetIdleCallback(WifiConfigIdleCb cb) { idleCb = cb; }
 
 static void applyRadioOff() {
+  clearPortalPage();
   stopMdns();
   stopSoftAp();
   if (httpStarted) {
@@ -855,6 +917,13 @@ bool wifiConfigCmdIdle() {
   return portalPending == PortalCmd::None && !portalBusy;
 }
 
+bool wifiConfigPortalPageOpen() {
+  const uint32_t until = portalPageUntilMs;
+  if (!until)
+    return false;
+  return (int32_t)(millis() - until) < 0;
+}
+
 uint32_t wifiConfigDateColor() { return dateColor; }
 uint32_t wifiConfigClockColor() { return clockColor; }
 
@@ -876,6 +945,7 @@ IPAddress wifiConfigLocalIp() { return IPAddress(); }
 void wifiConfigRadioOff() {}
 bool wifiConfigRequestWake() { return false; }
 bool wifiConfigCmdIdle() { return true; }
+bool wifiConfigPortalPageOpen() { return false; }
 uint32_t wifiConfigDateColor() { return 0xEFFA5C; }
 uint32_t wifiConfigClockColor() { return 0x00F0FF; }
 bool wifiConfigTakeColorsChanged() { return false; }

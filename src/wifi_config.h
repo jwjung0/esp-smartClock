@@ -21,6 +21,8 @@ void wifiConfigRadioOff();
 bool wifiConfigRequestWake();
 // True when no radio command is queued or running.
 bool wifiConfigCmdIdle();
+// True while the config portal HTML tab is open (recent /portal/ping).
+bool wifiConfigPortalPageOpen();
 
 // RGB 0xRRGGBB (SquareLine defaults if unset)
 uint32_t wifiConfigDateColor();

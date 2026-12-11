@@ -18,7 +18,8 @@ static const uint8_t kBlDayPctDefault = 80;   // peak in bright room
 static const float kLuxOffDefault = 1.0f;     // at → night duty; below → off
 static const float kLuxOffMin = 0.1f;
 static const float kLuxOffMax = 100.0f;
-static const float kLuxBright = 450.0f; // at/above → day duty (indoor)
+static const float kLuxBrightDefault = 450.0f; // at/above → day duty (indoor)
+static const float kLuxBrightMax = 2000.0f;
 static const float kLuxEmaAlpha = 0.55f;
 static const float kLuxSnapRatio = 2.5f; // |lux/ema| beyond this → snap
 static const uint32_t kTouchWakeMs = 30000; // tap keeps BL on while dark
@@ -26,6 +27,7 @@ static const uint32_t kTouchWakeMs = 30000; // tap keeps BL on while dark
 static const char *kPrefsUiNs = "clockui";
 static const char *kKeyBlAuto = "bl_auto";
 static const char *kKeyBlLuxOff = "bl_luxoff";
+static const char *kKeyBlLuxDay = "bl_luxday";
 static const char *kKeyBlNight = "bl_night";
 static const char *kKeyBlDay = "bl_day";
 
@@ -42,6 +44,7 @@ static bool autoEnabled = true;
 static bool prefsLoaded = false;
 static bool darkOff = false;
 static float luxOff = kLuxOffDefault;
+static float luxBright = kLuxBrightDefault;
 static uint8_t nightPct = kBlNightPctDefault;
 static uint8_t dayPct = kBlDayPctDefault;
 static float luxEma = NAN;
@@ -62,6 +65,19 @@ static float clampLuxOff(float v) {
     return kLuxOffMin;
   if (v > kLuxOffMax)
     return kLuxOffMax;
+  return v;
+}
+
+static float clampLuxBright(float v, float nightLux) {
+  if (!isfinite(v))
+    v = kLuxBrightDefault;
+  if (v > kLuxBrightMax)
+    v = kLuxBrightMax;
+  float minV = nightLux + 1.0f;
+  if (minV > kLuxBrightMax)
+    minV = kLuxBrightMax;
+  if (v < minV)
+    v = minV;
   return v;
 }
 
@@ -141,10 +157,12 @@ static int luxToDuty(float lux) {
   const int dutyCap = pctToDuty(dayPct);
   if (lux <= luxOff)
     return dutyMin;
-  if (lux >= kLuxBright)
+  if (lux >= luxBright)
     return dutyCap;
-  const float t =
-      (log10f(lux) - log10f(luxOff)) / (log10f(kLuxBright) - log10f(luxOff));
+  const float denom = log10f(luxBright) - log10f(luxOff);
+  if (!(denom > 0.0f))
+    return dutyCap;
+  const float t = (log10f(lux) - log10f(luxOff)) / denom;
   const float tc = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
   return dutyMin + (int)lroundf(tc * (float)(dutyCap - dutyMin));
 }
@@ -218,16 +236,19 @@ void blCtrlLoadPrefs(void) {
   if (prefs.begin(kPrefsUiNs, true)) {
     autoEnabled = prefs.getBool(kKeyBlAuto, true);
     luxOff = prefs.getFloat(kKeyBlLuxOff, kLuxOffDefault);
+    luxBright = prefs.getFloat(kKeyBlLuxDay, kLuxBrightDefault);
     nightPct = (uint8_t)prefs.getUChar(kKeyBlNight, kBlNightPctDefault);
     dayPct = (uint8_t)prefs.getUChar(kKeyBlDay, kBlDayPctDefault);
     prefs.end();
   } else {
     autoEnabled = true;
     luxOff = kLuxOffDefault;
+    luxBright = kLuxBrightDefault;
     nightPct = kBlNightPctDefault;
     dayPct = kBlDayPctDefault;
   }
   luxOff = clampLuxOff(luxOff);
+  luxBright = clampLuxBright(luxBright, luxOff);
   clampNightDay(&nightPct, &dayPct);
   prefsLoaded = true;
 }
@@ -276,6 +297,12 @@ float blCtrlLuxOff(void) {
   return luxOff;
 }
 
+float blCtrlLuxBright(void) {
+  if (!prefsLoaded)
+    blCtrlLoadPrefs();
+  return luxBright;
+}
+
 uint8_t blCtrlNightPct(void) {
   if (!prefsLoaded)
     blCtrlLoadPrefs();
@@ -288,24 +315,31 @@ uint8_t blCtrlDayPct(void) {
   return dayPct;
 }
 
-bool blCtrlSetLevels(float luxOffIn, uint8_t nightIn, uint8_t dayIn) {
+bool blCtrlSetLevels(float nightLuxIn, float dayLuxIn, uint8_t nightIn,
+                     uint8_t dayIn) {
   if (!prefsLoaded)
     blCtrlLoadPrefs();
-  luxOff = clampLuxOff(luxOffIn);
+  luxOff = clampLuxOff(nightLuxIn);
+  luxBright = clampLuxBright(dayLuxIn, luxOff);
   clampNightDay(&nightIn, &dayIn);
   nightPct = nightIn;
   dayPct = dayIn;
   Preferences prefs;
   if (prefs.begin(kPrefsUiNs, false)) {
     prefs.putFloat(kKeyBlLuxOff, luxOff);
+    prefs.putFloat(kKeyBlLuxDay, luxBright);
     prefs.putUChar(kKeyBlNight, nightPct);
     prefs.putUChar(kKeyBlDay, dayPct);
     prefs.end();
   }
+  // Portal Apply: re-check dark-off against the new Night lux so PWM updates now.
+  if (!isnan(luxEma) && luxEma >= luxOff)
+    darkOff = false;
   if (wantOn)
     applyBrightness();
-  Serial.printf("BL luxOff=%.1f night=%u%% day=%u%%\n", (double)luxOff,
-                (unsigned)nightPct, (unsigned)dayPct);
+  Serial.printf("BL nightLux=%.1f dayLux=%.1f night=%u%% day=%u%%\n",
+                (double)luxOff, (double)luxBright, (unsigned)nightPct,
+                (unsigned)dayPct);
   return true;
 }
 
