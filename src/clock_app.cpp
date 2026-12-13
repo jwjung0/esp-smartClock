@@ -1185,12 +1185,11 @@ static void refreshWeatherIconFromCache() {
   setWeatherIcon(mainBuf);
 }
 
-// iOS-style battery gauge in the ui_wifi slot (40x20: 36x20 body + nub).
-// Number sits inside the body with no % sign. Digits are black on both the
-// unfilled@60 area and the solid fill (dark label clipped to fill width).
+// Battery gauge in the ui_wifi slot (40x20: 36x20 body + nub). Five equal
+// category-colored bars inset from the outline; no percent digits.
 //
 // LVGL child coords are relative to the parent's content area (inside pad +
-// border). Place fill/labels at (0, …) — do not add another border offset.
+// border). Place bars at (kBatPad, …) — do not add another border offset.
 static const lv_coord_t kBatBodyW = 36;
 static const lv_coord_t kBatH = 20;
 static const lv_coord_t kBatNubW = 3;
@@ -1198,22 +1197,30 @@ static const lv_coord_t kBatNubH = 8;
 static const lv_coord_t kBatBorder = 2;
 static const lv_coord_t kBatInnerW = kBatBodyW - 2 * kBatBorder;
 static const lv_coord_t kBatInnerH = kBatH - 2 * kBatBorder;
-static const int kBatLowPct = 20;
-// White fill + white@60 unfilled; dual labels for digit contrast.
-static const uint32_t kBatNormalHex = 0xFFFFFF;
-static const lv_opa_t kBatNormalOpa = LV_OPA_COVER;
-static const lv_opa_t kBatUnfilledOpa = LV_OPA_60;
-static const uint32_t kBatLowHex = 0xFF3B30; // red at or below kBatLowPct
+static const lv_coord_t kBatPad = 2;
+static const lv_coord_t kBatBarGap = 2;
+static const int kBatBarCount = 5;
+// 5*4 + 4*2 = 28 fits kBatInnerW - 2*kBatPad.
+static const lv_coord_t kBatBarW = 4;
+static const lv_coord_t kBatBarH = kBatInnerH - 2 * kBatPad;
+static_assert(kBatBarCount * kBatBarW + (kBatBarCount - 1) * kBatBarGap ==
+                  kBatInnerW - 2 * kBatPad,
+              "battery bars must fit inset area");
+static const uint32_t kBatBarColors[kBatBarCount] = {
+    0xFF3B30, // red
+    0xFF9500, // orange
+    0xFFCC00, // yellow
+    0x30D158, // light green
+    0x1B8F3A, // dark green
+};
 
-static lv_obj_t *batRoot = nullptr;;
+static lv_obj_t *batRoot = nullptr;
 static lv_obj_t *batBody = nullptr;
 static lv_obj_t *batNub = nullptr;
-static lv_obj_t *batFill = nullptr;
-static lv_obj_t *batLabelLight = nullptr;
-static lv_obj_t *batLabelDark = nullptr;
-static int batShownPct = -1;
+static lv_obj_t *batBars[kBatBarCount] = {};
+static int batShownBars = -1;
+static bool batShownHalf = false;
 static uint32_t batShownColor = 0;
-static lv_opa_t batShownOpa = LV_OPA_TRANSP;
 
 static lv_obj_t *makeBatBox(lv_obj_t *parent, lv_coord_t w, lv_coord_t h) {
   lv_obj_t *o = lv_obj_create(parent);
@@ -1223,19 +1230,6 @@ static lv_obj_t *makeBatBox(lv_obj_t *parent, lv_coord_t w, lv_coord_t h) {
   lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
   return o;
-}
-
-static lv_obj_t *makeBatLabel(lv_obj_t *parent, lv_color_t color, lv_coord_t x,
-                              lv_coord_t y) {
-  lv_obj_t *l = lv_label_create(parent);
-  lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
-  lv_obj_set_width(l, kBatInnerW);
-  lv_obj_set_style_text_font(l, &lv_font_montserrat_14, kMain);
-  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, kMain);
-  lv_obj_set_style_text_color(l, color, kMain);
-  lv_label_set_text(l, "");
-  lv_obj_set_pos(l, x, y);
-  return l;
 }
 
 static void ensureBatteryGauge() {
@@ -1249,8 +1243,7 @@ static void ensureBatteryGauge() {
   lv_obj_set_style_radius(batBody, 5, kMain);
   lv_obj_set_style_border_width(batBody, kBatBorder, kMain);
   lv_obj_set_style_border_side(batBody, LV_BORDER_SIDE_FULL, kMain);
-  lv_obj_set_style_bg_color(batBody, lv_color_hex(kBatNormalHex), kMain);
-  lv_obj_set_style_bg_opa(batBody, kBatUnfilledOpa, kMain);
+  lv_obj_set_style_bg_opa(batBody, LV_OPA_TRANSP, kMain);
   lv_obj_set_style_clip_corner(batBody, true, kMain);
 
   batNub = makeBatBox(batRoot, kBatNubW, kBatNubH);
@@ -1259,20 +1252,16 @@ static void ensureBatteryGauge() {
   lv_obj_set_style_bg_opa(batNub, LV_OPA_COVER, kMain);
 
   // Content-area coords: (0,0) is already flush with the inner border edge.
-  const lv_coord_t textY =
-      (kBatInnerH - lv_font_get_line_height(&lv_font_montserrat_14)) / 2;
-  batLabelLight = makeBatLabel(batBody, lv_color_black(), 0, textY);
-
-  // Fill covers the full content height so it meets the outline top/bottom.
-  batFill = makeBatBox(batBody, 0, kBatInnerH);
-  lv_obj_set_pos(batFill, 0, 0);
-  lv_obj_set_style_radius(batFill, 3, kMain);
-  lv_obj_set_style_bg_opa(batFill, LV_OPA_COVER, kMain);
-  // Same textY as the light label; fill clips the black digits to its width.
-  batLabelDark = makeBatLabel(batFill, lv_color_black(), 0, textY);
+  for (int i = 0; i < kBatBarCount; ++i) {
+    batBars[i] = makeBatBox(batBody, kBatBarW, kBatBarH);
+    lv_obj_set_pos(batBars[i], kBatPad + i * (kBatBarW + kBatBarGap), kBatPad);
+    lv_obj_set_style_radius(batBars[i], 1, kMain);
+    lv_obj_set_style_bg_opa(batBars[i], LV_OPA_COVER, kMain);
+    lv_obj_add_flag(batBars[i], LV_OBJ_FLAG_HIDDEN);
+  }
 
   lv_obj_add_flag(batRoot, LV_OBJ_FLAG_HIDDEN);
-  batShownPct = -1;
+  batShownBars = -1;
 }
 
 static void updateBatteryGauge() {
@@ -1280,44 +1269,39 @@ static void updateBatteryGauge() {
   if (!batRoot)
     return;
   const int pct = batteryPercent();
-  const bool low = pct <= kBatLowPct;
-  const uint32_t accentHex = low ? kBatLowHex : kBatNormalHex;
-  const lv_opa_t accentOpa = low ? LV_OPA_COVER : kBatNormalOpa;
+  int bars = pct / 20 + 1;
+  if (bars < 1)
+    bars = 1;
+  if (bars > kBatBarCount)
+    bars = kBatBarCount;
+  const bool half = (pct % 20) < 10;
+  const uint32_t accentHex = kBatBarColors[bars - 1];
   const bool wasHidden = lv_obj_has_flag(batRoot, LV_OBJ_FLAG_HIDDEN);
-  if (pct == batShownPct && accentHex == batShownColor &&
-      accentOpa == batShownOpa && !wasHidden)
+  if (bars == batShownBars && half == batShownHalf &&
+      accentHex == batShownColor && !wasHidden)
     return;
 
-  if (accentHex != batShownColor || accentOpa != batShownOpa ||
-      batShownPct < 0) {
-    const lv_color_t accent = lv_color_hex(accentHex);
-    lv_obj_set_style_border_color(batBody, accent, kMain);
-    lv_obj_set_style_border_opa(batBody, accentOpa, kMain);
-    // Unfilled stays fixed white@60 — never follows accent/red.
-    lv_obj_set_style_bg_color(batNub, accent, kMain);
-    lv_obj_set_style_bg_opa(batNub, accentOpa, kMain);
-    lv_obj_set_style_bg_color(batFill, accent, kMain);
-    lv_obj_set_style_bg_opa(batFill, accentOpa, kMain);
-    // Same black as filled digits on white@60 unfilled.
-    lv_obj_set_style_text_color(batLabelLight, lv_color_black(), kMain);
-    lv_obj_set_style_text_opa(batLabelLight, LV_OPA_COVER, kMain);
-    batShownColor = accentHex;
-    batShownOpa = accentOpa;
-  }
-  if (pct != batShownPct) {
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%d", pct);
-    lv_label_set_text(batLabelLight, buf);
-    lv_label_set_text(batLabelDark, buf);
-    const lv_coord_t fillW = (lv_coord_t)(pct * kBatInnerW / 100);
-    if (fillW <= 0) {
-      lv_obj_add_flag(batFill, LV_OBJ_FLAG_HIDDEN);
+  const lv_color_t accent = lv_color_hex(accentHex);
+  lv_obj_set_style_border_color(batBody, accent, kMain);
+  lv_obj_set_style_border_opa(batBody, LV_OPA_COVER, kMain);
+  lv_obj_set_style_bg_color(batNub, accent, kMain);
+  lv_obj_set_style_bg_opa(batNub, LV_OPA_COVER, kMain);
+
+  for (int i = 0; i < kBatBarCount; ++i) {
+    if (i < bars) {
+      lv_obj_set_style_bg_color(batBars[i], accent, kMain);
+      const lv_opa_t opa =
+          (i == bars - 1 && half) ? LV_OPA_50 : LV_OPA_COVER;
+      lv_obj_set_style_bg_opa(batBars[i], opa, kMain);
+      lv_obj_clear_flag(batBars[i], LV_OBJ_FLAG_HIDDEN);
     } else {
-      lv_obj_set_width(batFill, fillW);
-      lv_obj_clear_flag(batFill, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(batBars[i], LV_OBJ_FLAG_HIDDEN);
     }
-    batShownPct = pct;
   }
+
+  batShownBars = bars;
+  batShownHalf = half;
+  batShownColor = accentHex;
   if (wasHidden)
     lv_obj_clear_flag(batRoot, LV_OBJ_FLAG_HIDDEN);
 }

@@ -74,7 +74,7 @@ Share the climate I2C bus on both boards (VEML `0x10` does not collide with BMx/
 | ----------- | ------------- | ------------------- |
 | Midpoint    | 9 (D6)        | 34 (input-only ADC) |
 
-Percent is linear **3.30 V = 0** → **4.10 V = 100** (`src/battery.cpp`; charger top, not 4.20), sampled every 5 s. The home corner shows an iOS-style gauge (number inside, no `%`, red at ≤ 20); while Wi‑Fi is connected the Wi‑Fi icon takes that spot. On USB charge the cell sits near 4.1 V, so the gauge reads ~100.
+Percent is linear **3.30 V = 0** → **4.10 V = 100** (`src/battery.cpp`; charger top, not 4.20), sampled every 5 s. The home corner shows a battery outline with **five equal colored bars** (no percent digits): under 20% → 1 red; under 40% → 2 orange; under 60% → 3 yellow; under 80% → 4 light green; 80%+ → 5 dark green. The last bar is at **50% opacity** in the lower half of each 20% band (e.g. under 10%, 30%, 50%, 70%, 90%). While Wi‑Fi is connected the Wi‑Fi icon takes that spot. On USB charge the cell sits near 4.1 V, so all five bars show.
 
 ### BOM (KRW)
 
