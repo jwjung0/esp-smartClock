@@ -329,10 +329,11 @@ lv_obj_set_style_text_font(ui_stock_index, &lv_font_montserrat_20, LV_PART_MAIN|
 
 ui_icon_stock = lv_img_create(ui_home);
 lv_img_set_src(ui_icon_stock, &ui_img_253782882);
+lv_img_set_zoom(ui_icon_stock, (LV_IMG_ZOOM_NONE * 7) / 10); // 0.7× → more room for index
 lv_obj_set_width( ui_icon_stock, LV_SIZE_CONTENT);  /// 1
 lv_obj_set_height( ui_icon_stock, LV_SIZE_CONTENT);   /// 1
 lv_obj_set_x( ui_icon_stock, -93 );
-lv_obj_set_y( ui_icon_stock, -56 );
+lv_obj_set_y( ui_icon_stock, -52 ); // match ui_stock_index center after 0.7× zoom
 lv_obj_set_align( ui_icon_stock, LV_ALIGN_CENTER );
 lv_obj_add_flag( ui_icon_stock, LV_OBJ_FLAG_ADV_HITTEST );   /// Flags
 lv_obj_clear_flag( ui_icon_stock, LV_OBJ_FLAG_SCROLLABLE );    /// Flags

@@ -1388,10 +1388,10 @@ static void updateOutdoorWeatherUi() {
   setWeatherIcon(mainBuf);
 }
 
-// Korean market colors: up=red, down=blue, flat=white (LVGL #RRGGBB recolor).
+// Korean market colors: up=bright red, down=blue, flat=white (LVGL #RRGGBB recolor).
 static uint32_t marketColorForPct(float pct) {
   if (pct > 0.0f)
-    return 0xFF3333;
+    return 0xFF2800;
   if (pct < 0.0f)
     return 0x3399FF;
   return 0xFFFFFF;
@@ -1477,13 +1477,13 @@ static bool marketNextValidIndex(size_t from, size_t *outIndex) {
   return false;
 }
 
-// Largest Montserrat that fits the stock row (icon left, ~185px usable).
+// Largest Montserrat that fits the stock row (icon @0.7×, ~195px usable).
 static const lv_font_t *marketFontForPlain(const char *plain) {
   static const lv_font_t *kFonts[] = {
       &lv_font_montserrat_20, &lv_font_montserrat_18, &lv_font_montserrat_16,
       &lv_font_montserrat_14, &lv_font_montserrat_12,
   };
-  static const lv_coord_t kMaxW = 185;
+  static const lv_coord_t kMaxW = 195;
   if (!plain)
     return kFonts[0];
   const uint32_t len = (uint32_t)strlen(plain);
