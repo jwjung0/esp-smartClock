@@ -164,7 +164,9 @@ static int luxToDuty(float lux) {
     return dutyCap;
   const float t = (log10f(lux) - log10f(luxOff)) / denom;
   const float tc = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-  return dutyMin + (int)lroundf(tc * (float)(dutyCap - dutyMin));
+  // Ease-in: pure log-lux lifts dim rooms too fast (lux 8 of 2→200 ≈ 34%).
+  const float eased = tc * tc;
+  return dutyMin + (int)lroundf(eased * (float)(dutyCap - dutyMin));
 }
 
 static bool touchWakeActive(void) {
