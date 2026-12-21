@@ -1,0 +1,12 @@
+CompileFlags:
+  Add:
+    - -isysroot
+    - ""
+  Remove:
+    - -mlongcalls
+    - -mdisable-hardware-atomics
+    - -mno-target-align
+    - -fstrict-volatile-bitfields
+    - -fno-tree-switch-conversion
+    - -fno-malloc-dce
+    - -fzero-init-padding-bits=*

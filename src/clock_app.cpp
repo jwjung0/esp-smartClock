@@ -7,7 +7,6 @@
 #include "battery.h"
 #include "bl_ctrl.h"
 #include "bme_sensor.h"
-#include "board_pins.h"
 #include "climate_history_fetch.h"
 #include "data_ingest.h"
 #include "light_sensor.h"
@@ -18,14 +17,14 @@
 #include "weather_fetch.h"
 #include "wifi_config.h"
 
-#include <lvgl.h>
 #include <TFT_eSPI.h>
-#include <ui.h>
 #include <esp_sleep.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <lvgl.h>
 #include <math.h>
 #include <sys/time.h>
+#include <ui.h>
 
 static const uint16_t kScreenW = 240;
 static const uint16_t kScreenH = 320;
@@ -33,7 +32,8 @@ static const uint32_t kNtpWaitMs = 15000;
 static const uint32_t kBootConfigMs = 1UL * 60UL * 1000UL; // portal window
 static const uint32_t kDailySyncMs = 24UL * 60UL * 60UL * 1000UL;
 static const uint32_t kClimateUiMs = 5000; // refresh ui_temp / ui_humid
-static const uint32_t kLuxBlMs = 3000; // scan frequency for ambient sensor (VEML7700)
+static const uint32_t kLuxBlMs =
+    3000; // scan frequency for ambient sensor (VEML7700)
 static const uint32_t kMarketPageMs = 2000; // one stock quote at a time
 static const uint32_t kProgressAnimMs = 500;
 static const uint32_t kCreepIntervalMs = 60;
@@ -73,7 +73,8 @@ static uint32_t nextNtpSyncMs = 0;
 static uint32_t nextClimateUiMs = 0;
 static uint32_t nextLuxBlMs = 0;
 static uint32_t nextMarketPageMs = 0;
-static const uint32_t kMoistureBannerMs = 2UL * 60UL * 1000UL; // show 2 min per fetch
+static const uint32_t kMoistureBannerMs =
+    2UL * 60UL * 1000UL; // show 2 min per fetch
 static uint32_t moistureBannerUntilMs = 0;
 static bool moistureBannerInWarn = false;
 static bool moistureBannerDismissed = false;
@@ -449,7 +450,8 @@ static int moistureIndexForDaySlot(int daySlot) {
   return n - 1;
 }
 
-// First sample index for the slot-th unique hour run (0-based, single-day mode).
+// First sample index for the slot-th unique hour run (0-based, single-day
+// mode).
 static int moistureIndexForHourSlot(int hourSlot) {
   const int n = (int)moistureReadingsCount();
   if (n < 1 || hourSlot < 0)
@@ -496,11 +498,13 @@ static void applyDailyXAxis(lv_obj_t *chart) {
   lv_chart_set_point_count(chart, CLIMATE_HISTORY_DAILY_N);
   // major_cnt=5, minor_cnt=6 → majors at 0%,25%,50%,75%,100% (same as vdiv=5)
   lv_chart_set_axis_tick(chart, LV_CHART_AXIS_PRIMARY_X, 5, 3, 5, 6, true, 20);
-  // Y labels stay 3 (dynamic min/mid/max); h-grid denser at 5. vdiv=5 ↔ X majors
+  // Y labels stay 3 (dynamic min/mid/max); h-grid denser at 5. vdiv=5 ↔ X
+  // majors
   lv_chart_set_div_line_count(chart, 5, 5);
 }
 
-// Monthly (≥8 days): major every 7 days + minor ticks between; vdiv = major count.
+// Monthly (≥8 days): major every 7 days + minor ticks between; vdiv = major
+// count.
 static void applyMonthlyXAxis(lv_obj_t *chart, uint8_t days) {
   if (!chart)
     return;
@@ -526,8 +530,9 @@ static void applyMonthlyXAxis(lv_obj_t *chart, uint8_t days) {
   lv_chart_set_axis_tick(chart, LV_CHART_AXIS_PRIMARY_X, 5, 3, majorCnt,
                          minorCnt, true, 20);
   // Vertical grid lines match major X ticks only.
-  // Y labels stay 3 (dynamic min/mid/max); h-grid denser at 5. vdiv matches X majors.
-  // LVGL draw_div_lines divides by (vdiv_cnt-1) — never pass 1 or the chip panics.
+  // Y labels stay 3 (dynamic min/mid/max); h-grid denser at 5. vdiv matches X
+  // majors. LVGL draw_div_lines divides by (vdiv_cnt-1) — never pass 1 or the
+  // chip panics.
   const uint8_t vdiv = (majorCnt < 2) ? 2 : majorCnt;
   lv_chart_set_div_line_count(chart, 5, vdiv);
 }
@@ -636,13 +641,12 @@ static void paintChartFromCache(void) {
     days = CLIMATE_HISTORY_MONTHLY_MAX;
 
   if (climateHistoryHasData()) {
-    (void)climateHistoryCopyDaily(
-        reinterpret_cast<int16_t *>(chartDailyT),
-        reinterpret_cast<int16_t *>(chartDailyRh), CLIMATE_HISTORY_DAILY_N);
-    (void)climateHistoryCopyMonthly(
-        reinterpret_cast<int16_t *>(chartMonthlyT),
-        reinterpret_cast<int16_t *>(chartMonthlyRh),
-        CLIMATE_HISTORY_MONTHLY_MAX, &days);
+    (void)climateHistoryCopyDaily(reinterpret_cast<int16_t *>(chartDailyT),
+                                  reinterpret_cast<int16_t *>(chartDailyRh),
+                                  CLIMATE_HISTORY_DAILY_N);
+    (void)climateHistoryCopyMonthly(reinterpret_cast<int16_t *>(chartMonthlyT),
+                                    reinterpret_cast<int16_t *>(chartMonthlyRh),
+                                    CLIMATE_HISTORY_MONTHLY_MAX, &days);
   }
 
   // Left Y °C: floor(min) / ceil(max) of climate temps (e.g. 25.4 → 26).
@@ -724,9 +728,7 @@ static void setupChartWidgets(void) {
     Serial.println("chart: series bind incomplete");
 }
 
-__attribute__((unused)) static void chartUiPump() {
-  lvglPump();
-}
+__attribute__((unused)) static void chartUiPump() { lvglPump(); }
 
 // Returns X major count. Updates moistureX* statics for the tick callback.
 static uint8_t applyMoistureXAxis(lv_obj_t *chart, uint16_t n) {
@@ -849,7 +851,8 @@ static void setupMoistureChartWidgets(void) {
   int16_t yMax = kMoistureAxisFallbackMax;
   const uint8_t yMajorCnt = fitMoistureYAxis(&yMin, &yMax);
   lv_chart_set_range(ui_chart3, LV_CHART_AXIS_PRIMARY_Y, yMin, yMax);
-  const uint8_t xMajorCnt = applyMoistureXAxis(ui_chart3, MOISTURE_READINGS_MAX);
+  const uint8_t xMajorCnt =
+      applyMoistureXAxis(ui_chart3, MOISTURE_READINGS_MAX);
   lv_chart_set_axis_tick(ui_chart3, LV_CHART_AXIS_PRIMARY_Y, 5, 3, yMajorCnt, 2,
                          true, 40);
   const uint8_t hdiv = (yMajorCnt < 2) ? 2 : yMajorCnt;
@@ -1156,8 +1159,8 @@ static void setWeatherIcon(const char *main) {
       const bool partly =
           weatherId == 2 || weatherId == 3 || weatherId == 5 || weatherId == 6;
       if (partly)
-        src = night ? &ui_img_icon_cloudy_night_png
-                    : &ui_img_icon_cloudy_sun_png;
+        src =
+            night ? &ui_img_icon_cloudy_night_png : &ui_img_icon_cloudy_sun_png;
       else
         src = &ui_img_575321948; // overcast / broken / unknown
     } else if (strcmp(main, "Rain") == 0 || strcmp(main, "Drizzle") == 0)
@@ -1290,8 +1293,7 @@ static void updateBatteryGauge() {
   for (int i = 0; i < kBatBarCount; ++i) {
     if (i < bars) {
       lv_obj_set_style_bg_color(batBars[i], accent, kMain);
-      const lv_opa_t opa =
-          (i == bars - 1 && half) ? LV_OPA_50 : LV_OPA_COVER;
+      const lv_opa_t opa = (i == bars - 1 && half) ? LV_OPA_50 : LV_OPA_COVER;
       lv_obj_set_style_bg_opa(batBars[i], opa, kMain);
       lv_obj_clear_flag(batBars[i], LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -1388,7 +1390,8 @@ static void updateOutdoorWeatherUi() {
   setWeatherIcon(mainBuf);
 }
 
-// Korean market colors: up=bright red, down=blue, flat=white (LVGL #RRGGBB recolor).
+// Korean market colors: up=bright red, down=blue, flat=white (LVGL #RRGGBB
+// recolor).
 static uint32_t marketColorForPct(float pct) {
   if (pct > 0.0f)
     return 0xFF2800;
@@ -1801,7 +1804,8 @@ static void pollTouchNav(void) {
   if (wasHigh || !rawHigh)
     return; // only rising edge
 
-  // Dark-off: wake only (no screen change). Lit: navigate; refresh hold if dark.
+  // Dark-off: wake only (no screen change). Lit: navigate; refresh hold if
+  // dark.
   if (blCtrlIsDarkOff()) {
     blCtrlTouchWake();
     return;

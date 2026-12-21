@@ -1,7 +1,6 @@
 #pragma once
 
 #include <stdbool.h>
-#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,8 +17,8 @@ bool bmeSensorOk(void);
 // True for BME280 or when AHT20 is present (BMP280 alone has no humidity).
 bool bmeSensorHasHumidity(void);
 
-// Blocking read (checkup / boot). Prefer bmeSensorRequest + Take in the UI loop.
-// *humidityPct / *pressureHpa may be NAN when that sensor is absent.
+// Blocking read (checkup / boot). Prefer bmeSensorRequest + Take in the UI
+// loop. *humidityPct / *pressureHpa may be NAN when that sensor is absent.
 bool bmeSensorRead(float *tempC, float *humidityPct, float *pressureHpa);
 
 // Non-blocking sample for the UI loop. AHT20 needs ~80 ms; Request starts it,

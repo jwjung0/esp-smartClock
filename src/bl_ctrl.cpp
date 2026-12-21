@@ -11,8 +11,8 @@ static const int kBlPwmFreqHz = 5000;
 static const int kBlPwmBits = 8;
 static const int kBlPwmMax = (1 << kBlPwmBits) - 1; // 255
 
-// Lux→BL for indoor rooms (duty from portal night/day %). Snap EMA on big jumps.
-// luxBright must be reachable indoors so Day 100% can hit full PWM.
+// Lux→BL for indoor rooms (duty from portal night/day %). Snap EMA on big
+// jumps. luxBright must be reachable indoors so Day 100% can hit full PWM.
 static const uint8_t kBlNightPctDefault = 20; // floor in dark
 static const uint8_t kBlDayPctDefault = 80;   // peak in bright room
 static const float kLuxOffDefault = 1.0f;     // at → night duty; below → off
@@ -21,7 +21,7 @@ static const float kLuxOffMax = 100.0f;
 static const float kLuxBrightDefault = 450.0f; // at/above → day duty (indoor)
 static const float kLuxBrightMax = 2000.0f;
 static const float kLuxEmaAlpha = 0.55f;
-static const float kLuxSnapRatio = 2.5f; // |lux/ema| beyond this → snap
+static const float kLuxSnapRatio = 2.5f;    // |lux/ema| beyond this → snap
 static const uint32_t kTouchWakeMs = 30000; // tap keeps BL on while dark
 
 static const char *kPrefsUiNs = "clockui";
@@ -334,7 +334,8 @@ bool blCtrlSetLevels(float nightLuxIn, float dayLuxIn, uint8_t nightIn,
     prefs.putUChar(kKeyBlDay, dayPct);
     prefs.end();
   }
-  // Portal Apply: re-check dark-off against the new Night lux so PWM updates now.
+  // Portal Apply: re-check dark-off against the new Night lux so PWM updates
+  // now.
   if (!isnan(luxEma) && luxEma >= luxOff)
     darkOff = false;
   if (wantOn)
